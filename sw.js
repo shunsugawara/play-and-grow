@@ -1,7 +1,8 @@
 /**
- * LumiHop オフライン対応 Service Worker（Cache-First）
+ * LumiHop オフライン対応 Service Worker（Network-First + Cache Fallback）
+ * オンライン時は最新デザイン・修正を即反映し、オフライン時はキャッシュから100%起動する。
  */
-const CACHE_NAME = "lumihop-cache-v1";
+const CACHE_NAME = "lumihop-cache-v2";
 
 const PRECACHE_URLS = [
   "./",
@@ -49,15 +50,14 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request).then((res) => {
+    fetch(event.request)
+      .then((res) => {
         if (res && res.status === 200 && res.type === "basic") {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }
         return res;
-      }).catch(() => caches.match("./index.html"));
-    })
+      })
+      .catch(() => caches.match(event.request).then((cached) => cached || caches.match("./index.html")))
   );
 });

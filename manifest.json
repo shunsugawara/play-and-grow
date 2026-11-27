@@ -1,12 +1,12 @@
 {
   "name": "LumiHop — 空間認識・ワーキングメモリゲーム",
   "short_name": "LumiHop",
-  "description": "5歳・7歳の子どもが遊ぶだけで空間認識能力とワーキングメモリを鍛えられるノンバーバルWebゲーム",
+  "description": "5歳・7歳の子どもが遊ぶだけで空間認識能力とワーキングメモリを鍛えられるWebゲーム",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0b1026",
-  "theme_color": "#0b1026",
+  "background_color": "#e8f5ff",
+  "theme_color": "#e8f5ff",
   "icons": [
     {
       "src": "./assets/icon.svg",

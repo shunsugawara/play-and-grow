@@ -1,50 +1,64 @@
 /**
- * ホーム画面ビュー（完全ノンバーバルUI）
- * プロファイル切替・たまご進捗・3ゲームの直感ビジュアルカードを描画。
+ * ホーム画面ビュー（明るくリッチなモバイルファーストUI）
+ * 動くSVGマスコット・プロファイル切替・たまご進捗・3つの立体ゲームカードを描画。
  */
 import { PROFILES, EGG_GOAL } from "../core/storage.js";
-import { CREATURES } from "../core/creatures.js";
+import { CREATURES, getCreatureById, renderCreatureSVG } from "../core/creatures.js";
+
+const PROFILE_MASCOTS = {
+  chick: "lumi_comet",
+  fox: "lumi_fox",
+  cat: "lumi_cat"
+};
 
 const GAME_CARDS_META = [
   {
     id: "starStep",
+    name: "ほしのみち",
     cardClass: "card-star",
-    symbols: "✨ ➔ 🐾",
-    ariaLabel: "ホシノミチ（記憶とリズムホップ）",
+    tagIcons: "👀 ➔ 🐾",
+    ariaLabel: "ほしのみち（記憶とリズムホップ）",
     svg: `
       <svg viewBox="0 0 80 80" class="card-visual-svg" aria-hidden="true">
-        <line x1="22" y1="56" x2="40" y2="24" stroke="#38bdf8" stroke-width="3.5" stroke-dasharray="4 4"/>
-        <line x1="40" y1="24" x2="60" y2="48" stroke="#fde047" stroke-width="3.5"/>
-        <circle cx="22" cy="56" r="10" fill="#1e293b" stroke="#38bdf8" stroke-width="3"/>
-        <circle cx="40" cy="24" r="11" fill="#38bdf8"/>
-        <circle cx="60" cy="48" r="11" fill="#fde047"/>
+        <line x1="20" y1="58" x2="40" y2="22" stroke="#38bdf8" stroke-width="4" stroke-dasharray="4 4"/>
+        <line x1="40" y1="22" x2="62" y2="50" stroke="#fde047" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="20" cy="58" r="10" fill="#1e293b" stroke="#38bdf8" stroke-width="3"/>
+        <circle cx="40" cy="22" r="11" fill="#38bdf8"/>
+        <circle cx="62" cy="50" r="12" fill="#fde047"/>
+        <circle cx="58" cy="48" r="2" fill="#0f172a"/>
+        <circle cx="66" cy="48" r="2" fill="#0f172a"/>
       </svg>
     `
   },
   {
     id: "spinGate",
+    name: "くるくる ゲート",
     cardClass: "card-spin",
-    symbols: "↻ ➔ 🧩",
-    ariaLabel: "クルクルゲート（空間回転アクション）",
+    tagIcons: "↻ ➔ 🧩",
+    ariaLabel: "くるくるゲート（空間回転アクション）",
     svg: `
       <svg viewBox="0 0 80 80" class="card-visual-svg" aria-hidden="true">
-        <rect x="10" y="14" width="60" height="16" rx="6" fill="#334155" stroke="#f472b6" stroke-width="2.5"/>
-        <path d="M30 58 L30 40 L44 40 L44 48 L38 48 L38 58 Z" fill="#fde047" stroke="#ffffff" stroke-width="2"/>
-        <path d="M52 38 A18 18 0 0 1 52 64" fill="none" stroke="#f472b6" stroke-width="3.5" stroke-linecap="round"/>
+        <rect x="8" y="12" width="64" height="18" rx="7" fill="#312e81" stroke="#f472b6" stroke-width="3"/>
+        <rect x="30" y="15" width="20" height="12" rx="4" fill="#090d24" stroke="#fde047" stroke-width="2"/>
+        <path d="M26 62 L26 42 L44 42 L44 50 L35 50 L35 62 Z" fill="#fde047" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="M52 38 A18 18 0 0 1 52 64" fill="none" stroke="#f472b6" stroke-width="4" stroke-linecap="round"/>
         <polygon points="56,64 46,66 52,57" fill="#f472b6"/>
       </svg>
     `
   },
   {
     id: "orbitCatch",
+    name: "わーぷ キャッチ",
     cardClass: "card-orbit",
-    symbols: "☄️ ➔ 🛸",
-    ariaLabel: "ワープキャッチ（軌道予測キャッチ）",
+    tagIcons: "☄️ ➔ 🛸",
+    ariaLabel: "わーぷキャッチ（軌道予測キャッチ）",
     svg: `
       <svg viewBox="0 0 80 80" class="card-visual-svg" aria-hidden="true">
-        <polyline points="24,14 66,38 38,60" fill="none" stroke="#38bdf8" stroke-width="3" stroke-dasharray="5 5"/>
-        <circle cx="24" cy="14" r="8" fill="#fde047"/>
-        <rect x="20" y="60" width="36" height="10" rx="5" fill="#34d399"/>
+        <rect x="6" y="12" width="4" height="54" rx="2" fill="#38bdf8" opacity="0.6"/>
+        <rect x="70" y="12" width="4" height="54" rx="2" fill="#38bdf8" opacity="0.6"/>
+        <polyline points="24,14 68,38 38,58" fill="none" stroke="#7dd3fc" stroke-width="3" stroke-dasharray="5 5"/>
+        <circle cx="24" cy="14" r="9" fill="#fde047"/>
+        <rect x="20" y="58" width="38" height="12" rx="6" fill="#34d399" stroke="#ffffff" stroke-width="2"/>
       </svg>
     `
   }
@@ -68,11 +82,20 @@ export class HomeView {
     this.onOpenCollection = onOpenCollection;
     this.onProfileChanged = onProfileChanged;
 
+    this.mascotBtn = document.getElementById("btn-hero-mascot");
     this.profileBar = document.getElementById("profile-bar");
     this.eggDots = document.getElementById("home-egg-dots");
     this.totalStarsEl = document.getElementById("home-total-stars");
     this.creatureCountEl = document.getElementById("home-creature-count");
     this.gameCardsEl = document.getElementById("game-cards");
+
+    this.mascotBtn.addEventListener("click", () => {
+      this.synth.unlock();
+      this.synth.playCreatureVoice(Math.floor(Math.random() * 5));
+      this.mascotBtn.classList.remove("hop");
+      void this.mascotBtn.offsetWidth;
+      this.mascotBtn.classList.add("hop");
+    });
 
     document.getElementById("btn-open-collection").addEventListener("click", () => {
       this.synth.playTap();
@@ -84,13 +107,19 @@ export class HomeView {
     const activeId = this.storage.state.activeProfileId;
     const profile = this.storage.getActiveProfile();
 
-    // プロファイル切替チップ（アイコンのみ）
+    // ヒーローマスコット（獲得済みルミがいれば最新の仲間、なければプロファイル相棒）
+    const mascotId = profile.creatures.length > 0
+      ? profile.creatures[profile.creatures.length - 1]
+      : (PROFILE_MASCOTS[activeId] || "lumi_bunny");
+    this.mascotBtn.innerHTML = renderCreatureSVG(getCreatureById(mascotId), true);
+
+    // プロファイル切替チップ（アイコン＋短いひらがな）
     this.profileBar.innerHTML = "";
     for (const meta of PROFILES) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `profile-chip ${meta.id === activeId ? "active" : ""}`;
-      btn.textContent = meta.emoji;
+      btn.innerHTML = `<span class="p-emoji" aria-hidden="true">${meta.emoji}</span><span>${meta.ageHint}</span>`;
       btn.setAttribute("aria-label", `${meta.ageHint}プロファイル`);
       btn.setAttribute("aria-pressed", String(meta.id === activeId));
       btn.addEventListener("click", () => {
@@ -108,7 +137,7 @@ export class HomeView {
     this.totalStarsEl.textContent = String(profile.stars);
     this.creatureCountEl.textContent = `${profile.creatures.length}/${CREATURES.length}`;
 
-    // 3ゲームカード描画
+    // 3つの立体ゲームカード描画
     this.gameCardsEl.innerHTML = "";
     for (const card of GAME_CARDS_META) {
       const skill = profile.games[card.id]?.skill ?? 1.5;
@@ -116,7 +145,7 @@ export class HomeView {
 
       let barsHtml = "";
       for (let i = 0; i < 5; i++) {
-        const h = 6 + i * 3;
+        const h = 6 + i * 2.5;
         barsHtml += `<span class="lvl-bar ${i < litBars ? "lit" : ""}" style="height:${h}px"></span>`;
       }
 
@@ -125,12 +154,23 @@ export class HomeView {
       btn.className = `game-card ${card.cardClass}`;
       btn.setAttribute("aria-label", card.ariaLabel);
       btn.innerHTML = `
-        ${card.svg}
+        <div class="card-visual-box">${card.svg}</div>
         <div class="card-info">
-          <div class="card-symbol-row" aria-hidden="true">${card.symbols}</div>
-          <div class="card-level-bars" aria-hidden="true">${barsHtml}</div>
+          <div class="card-title-row">
+            <span class="card-name">${card.name}</span>
+          </div>
+          <div class="card-title-row">
+            <span class="card-tag-icons" aria-hidden="true">${card.tagIcons}</span>
+          </div>
+          <div class="card-level-row">
+            <div class="card-level-bars" aria-hidden="true">${barsHtml}</div>
+            <span class="card-lvl-num">Lv.${skill.toFixed(1)}</span>
+          </div>
         </div>
-        <div class="card-play-badge" aria-hidden="true">▶</div>
+        <div class="card-play-btn" aria-hidden="true">
+          <span>▶</span>
+          <span class="card-play-sub">あそぶ</span>
+        </div>
       `;
 
       btn.addEventListener("click", () => {

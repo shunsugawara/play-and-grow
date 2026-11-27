@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#090d24">
+  <meta name="theme-color" content="#e8f5ff">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>LumiHop</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>LumiHop 〜あそんで のびる！〜</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
   <link rel="apple-touch-icon" href="./assets/icon.svg">
@@ -14,11 +14,20 @@
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
+  <div class="home-bg-decor" aria-hidden="true">
+    <div class="decor-bubble decor-b1"></div>
+    <div class="decor-bubble decor-b2"></div>
+    <div class="decor-bubble decor-b3"></div>
+  </div>
+
   <div class="app-root">
-    <!-- 1. ホーム画面（完全ノンバーバル） -->
+    <!-- 1. ホームメニュー画面（明るくリッチ＆スマホ完全最適化） -->
     <section id="screen-home" class="screen active" aria-label="ホーム">
       <header class="home-topbar">
-        <div id="profile-bar" class="profile-bar" role="group" aria-label="プロファイル切替"></div>
+        <div class="brand-pill">
+          <img src="./assets/icon.svg" alt="" class="brand-mascot" aria-hidden="true">
+          <span class="brand-title">LumiHop</span>
+        </div>
 
         <div class="top-tools">
           <button id="btn-sound" class="round-tool-btn is-muted" type="button" aria-label="おとのオン・オフ">
@@ -34,17 +43,32 @@
       </header>
 
       <main class="home-body">
-        <!-- たまご＆コレクション図鑑ボタン -->
+        <!-- ヒーローパネル：動くマスコット＆プロファイル切替 -->
+        <div class="hero-panel">
+          <div class="hero-top-row">
+            <button id="btn-hero-mascot" class="hero-mascot-btn" type="button" aria-label="ルミにタッチ"></button>
+            <div class="hero-copy">
+              <h1 class="hero-heading">きょうは なにで あそぶ？</h1>
+              <div class="hero-sub-badges">
+                <span class="hero-stat-pill">⭐ <span id="home-total-stars">0</span></span>
+                <span class="hero-stat-pill creatures">✨ <span id="home-creature-count">0/18</span></span>
+              </div>
+            </div>
+          </div>
+
+          <div id="profile-bar" class="profile-bar" role="group" aria-label="プロファイル切替"></div>
+        </div>
+
+        <!-- たまご＆ルミーズ図鑑カード -->
         <button id="btn-open-collection" class="egg-banner" type="button" aria-label="ルミーズ図鑑をひらく">
           <div id="home-egg-icon" class="egg-icon-wrap" aria-hidden="true">🥚</div>
           <div class="egg-progress-area">
-            <div id="home-egg-dots" class="egg-dots"></div>
-            <div class="egg-meta-row">
-              <span class="star-counter">⭐ <span id="home-total-stars">0</span></span>
-              <span class="creature-counter">✨ <span id="home-creature-count">0/18</span></span>
+            <div class="egg-title-row">
+              <span class="egg-title">るみーず ずかん</span>
             </div>
+            <div id="home-egg-dots" class="egg-dots"></div>
           </div>
-          <span aria-hidden="true" style="font-size:1.3rem;opacity:0.75;">▶</span>
+          <span class="egg-go-pill">みる ▶</span>
         </button>
 
         <!-- 3つの統合型ミニゲームカード -->
@@ -75,13 +99,14 @@
         <button id="btn-collection-back" class="round-tool-btn" type="button" aria-label="もどる">
           ◀
         </button>
+        <h2 class="collection-title">📖 るみーず ずかん</h2>
         <div id="collection-count-badge" class="collection-badge">✨ 0 / 18</div>
       </div>
       <div id="collection-grid" class="collection-grid"></div>
     </section>
   </div>
 
-  <!-- リザルト＆たまご孵化オーバーレイ（ノンバーバル） -->
+  <!-- リザルト＆たまご孵化オーバーレイ -->
   <div id="overlay-result" class="overlay-backdrop" role="dialog" aria-modal="true" hidden>
     <div class="result-panel">
       <div id="result-stars-row" class="result-stars-row" aria-label="かくとくスター">
@@ -91,7 +116,7 @@
       </div>
 
       <div id="hatch-box" class="hatch-box" hidden>
-        <div style="font-size:1.4rem;">🎉 🥚 ➔ ✨</div>
+        <div style="font-size:1.35rem;font-weight:900;color:#5b21b6;">🎉 🥚 ➔ ✨</div>
         <div id="hatch-creature-wrap" class="hatch-creature-wrap"></div>
       </div>
 
