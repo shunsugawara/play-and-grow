@@ -2,108 +2,208 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Play and Grow</title>
-  <style>
-    :root {
-      color-scheme: light dark;
-      --bg: #f8fafc;
-      --card: #ffffff;
-      --text: #0f172a;
-      --muted: #475569;
-      --accent: #2563eb;
-      --accent-hover: #1d4ed8;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0f172a;
-        --card: #1e293b;
-        --text: #f8fafc;
-        --muted: #94a3b8;
-        --accent: #3b82f6;
-        --accent-hover: #60a5fa;
-      }
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background-color: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-      display: grid;
-      place-items: center;
-      padding: 1.5rem;
-    }
-
-    main {
-      background-color: var(--card);
-      border-radius: 1rem;
-      padding: 2.5rem;
-      max-width: 32rem;
-      width: 100%;
-      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.08);
-      text-align: center;
-    }
-
-    h1 {
-      font-size: 2rem;
-      margin-bottom: 0.75rem;
-    }
-
-    p {
-      color: var(--muted);
-      line-height: 1.6;
-      margin-bottom: 1.5rem;
-    }
-
-    button {
-      background-color: var(--accent);
-      color: #ffffff;
-      border: none;
-      border-radius: 0.5rem;
-      padding: 0.75rem 1.5rem;
-      font-size: 1rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background-color 0.2s ease;
-    }
-
-    button:hover {
-      background-color: var(--accent-hover);
-    }
-
-    #status {
-      margin-top: 1.25rem;
-      margin-bottom: 0;
-      font-size: 0.95rem;
-      min-height: 1.5rem;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>あそんで のびる！ | Play and Grow</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <main>
-    <h1>Play and Grow</h1>
-    <p>サンプルページです。ここをベースに自由にカスタマイズできます。</p>
-    <button id="action-btn" type="button">クリックしてみる</button>
-    <p id="status" aria-live="polite"></p>
-  </main>
+  <canvas id="confetti-canvas" aria-hidden="true"></canvas>
 
-  <script>
-    const button = document.getElementById("action-btn");
-    const status = document.getElementById("status");
-    let count = 0;
+  <div class="app-shell">
+    <!-- ヘッダー -->
+    <header class="app-header">
+      <button id="btn-logo" class="logo-btn" type="button" aria-label="ホームにもどる">
+        <span class="logo-icon" aria-hidden="true">🌱</span>
+        <span class="logo-text">あそんで のびる！</span>
+      </button>
 
-    button.addEventListener("click", () => {
-      count += 1;
-      status.textContent = `${count}回クリックされました！`;
-    });
-  </script>
+      <div class="header-actions">
+        <div class="star-pill" title="あつめた ほし">
+          <span aria-hidden="true">⭐</span>
+          <span id="header-stars">0</span>
+        </div>
+        <button id="btn-stickers" class="icon-pill-btn" type="button" aria-label="シールずかんをひらく">
+          <span aria-hidden="true">📖</span>
+          <span class="pill-label">ずかん</span>
+        </button>
+        <button id="btn-sound-toggle" class="icon-circle-btn" type="button" aria-label="おとの オン・オフ" title="おとの オン・オフ">
+          🔊
+        </button>
+        <button id="btn-parents" class="icon-circle-btn parents-btn" type="button" aria-label="おとなのかたへ" title="おとなのかたへ">
+          ℹ️
+        </button>
+      </div>
+    </header>
+
+    <!-- メインコンテンツ -->
+    <main class="app-main">
+      <!-- 1. ホーム画面 -->
+      <section id="screen-home" class="screen active" aria-label="ホームがめん">
+        <div class="home-hero">
+          <h1 class="home-title">きょうは なにで あそぶ？</h1>
+
+          <div class="difficulty-selector" role="group" aria-label="むずかしさを えらぶ">
+            <button id="diff-easy" class="diff-btn active" type="button" data-difficulty="easy">
+              <span class="diff-emoji" aria-hidden="true">🐣</span>
+              <span class="diff-text">
+                <strong>やさしい</strong>
+                <small>5さい くらい</small>
+              </span>
+            </button>
+            <button id="diff-normal" class="diff-btn" type="button" data-difficulty="normal">
+              <span class="diff-emoji" aria-hidden="true">🚀</span>
+              <span class="diff-text">
+                <strong>ふつう</strong>
+                <small>しょう1 くらい</small>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="game-grid">
+          <button class="game-card card-math" type="button" data-game="math">
+            <div class="card-badge" id="badge-math">⭐ 0</div>
+            <div class="card-icon" aria-hidden="true">🍎</div>
+            <h2 class="card-title">かずの くに</h2>
+            <p class="card-desc" id="desc-math">いくつ あるかな？ かぞえてみよう！</p>
+            <span class="card-cta">あそぶ ▶</span>
+          </button>
+
+          <button class="game-card card-word" type="button" data-game="word">
+            <div class="card-badge" id="badge-word">⭐ 0</div>
+            <div class="card-icon" aria-hidden="true">🔤</div>
+            <h2 class="card-title">ことばの もり</h2>
+            <p class="card-desc" id="desc-word">ひらがなを ならべて ことばをつくろう！</p>
+            <span class="card-cta">あそぶ ▶</span>
+          </button>
+
+          <button class="game-card card-memory" type="button" data-game="memory">
+            <div class="card-badge" id="badge-memory">⭐ 0</div>
+            <div class="card-icon" aria-hidden="true">🐬</div>
+            <h2 class="card-title">きおくの うみ</h2>
+            <p class="card-desc" id="desc-memory">ひかった じゅんばんを おぼえよう！</p>
+            <span class="card-cta">あそぶ ▶</span>
+          </button>
+
+          <button class="game-card card-logic" type="button" data-game="logic">
+            <div class="card-badge" id="badge-logic">⭐ 0</div>
+            <div class="card-icon" aria-hidden="true">🧩</div>
+            <h2 class="card-title">ひらめきの やま</h2>
+            <p class="card-desc" id="desc-logic">つぎは なにが くるかな？</p>
+            <span class="card-cta">あそぶ ▶</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 2. ゲーム画面 -->
+      <section id="screen-game" class="screen" aria-label="ゲームがめん">
+        <div class="game-topbar">
+          <button id="btn-back-home" class="back-btn" type="button">
+            ◀ もどる
+          </button>
+
+          <div class="progress-wrap">
+            <span id="game-mode-pill" class="mode-pill">🐣 やさしい</span>
+            <div id="game-progress" class="progress-dots" aria-label="しんこうど"></div>
+          </div>
+
+          <button id="btn-replay-voice" class="voice-btn" type="button" aria-label="もういちど きく">
+            🔊 きく
+          </button>
+        </div>
+
+        <div id="game-stage" class="game-stage"></div>
+
+        <div id="game-feedback" class="game-feedback" aria-live="polite"></div>
+      </section>
+
+      <!-- 3. クリア画面 -->
+      <section id="screen-result" class="screen" aria-label="クリアがめん">
+        <div class="result-card">
+          <div class="result-crown" aria-hidden="true">🎉</div>
+          <h2 class="result-title">すごい！ クリア！</h2>
+          <p id="result-subtitle" class="result-subtitle">ほしを 1こ ゲットしたよ！</p>
+
+          <div class="sticker-reward-box">
+            <p id="reward-label" class="reward-label">あたらしい シールを もらったよ！</p>
+            <button id="reward-sticker-card" class="reward-sticker-card" type="button" aria-label="もらったシールをタップ">
+              <span id="reward-sticker-emoji" class="reward-emoji">🦁</span>
+              <span id="reward-sticker-name" class="reward-name">らいおん</span>
+            </button>
+          </div>
+
+          <div class="result-actions">
+            <button id="btn-play-again" class="primary-btn" type="button">もういちど あそぶ</button>
+            <button id="btn-result-stickers" class="secondary-btn" type="button">📖 ずかんを みる</button>
+            <button id="btn-result-home" class="ghost-btn" type="button">ちがう ゲームへ</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. シールずかん画面 -->
+      <section id="screen-stickers" class="screen" aria-label="シールずかん">
+        <div class="stickers-header">
+          <button id="btn-stickers-back" class="back-btn" type="button">◀ もどる</button>
+          <h2 class="stickers-title">📖 シール ずかん</h2>
+          <div id="stickers-count" class="stickers-count">0 / 24</div>
+        </div>
+        <p class="stickers-hint">あつめた シールを タップすると おなまえを よんでくれるよ！</p>
+        <div id="stickers-grid" class="stickers-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- おとなのかたへ モーダル -->
+  <div id="modal-parents" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="parents-title" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="parents-title">おとなの方へ（このサイトについて）</h2>
+        <button id="btn-close-parents" class="modal-close" type="button" aria-label="とじる">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="parents-lead">
+          「あそんで のびる！」は、5歳〜小学1年生のお子さまが楽しく遊びながら、学びの土台となる<strong>認知能力</strong>と<strong>基礎学力</strong>を自然に伸ばせるよう設計したミニゲーム集です。
+        </p>
+
+        <h3>4つのゲームと育つ力</h3>
+        <ul class="parents-list">
+          <li><strong>🍎 かずの くに（数・算数）</strong>：パッと数をつかむ力（サブタイジング）、5や10のまとまり、たしざん・ひきざん（くり上がり・くり下がりの土台）を育てます。フルーツをタップすると声に出して一緒に数えられます。</li>
+          <li><strong>🔤 ことばの もり（言葉・ひらがな）</strong>：ことばを音のまとまりに分けて組み立てる力（音韻意識）と、ひらがな・濁音・拗音の読み書きの土台を育てます。</li>
+          <li><strong>🐬 きおくの うみ（ワーキングメモリ・注意力）</strong>：光と音の順番を一時的に覚えて再現する力（視空間・聴覚ワーキングメモリ）を鍛えます。暗算や文章読解の大切な土台です。</li>
+          <li><strong>🧩 ひらめきの やま（論理・空間認識）</strong>：並びの法則や色×形のルールを見つけ出す力（帰納的推論・流動性知能）を楽しく育てます。</li>
+        </ul>
+
+        <h3>おすすめの遊び方</h3>
+        <p>1回5問でテンポよく終わるため、1日10〜15分程度を目安に「今日はどれで遊ぶ？」と親子で声をかけながら遊ぶのがおすすめです。間違えてもヒントが出る安心設計になっています。</p>
+
+        <div class="parents-settings">
+          <h3>せってい・きろく</h3>
+          <label class="toggle-row">
+            <span>こうかおん（ピンポン音など）</span>
+            <input id="setting-sound" type="checkbox" checked>
+          </label>
+          <label class="toggle-row">
+            <span>もんだいの おんせい よみあげ</span>
+            <input id="setting-speech" type="checkbox" checked>
+          </label>
+          <div class="reset-row">
+            <button id="btn-reset-data" class="danger-btn" type="button">きろく（ほし・シール）を リセット</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- スクリプト（ビルド不要でfile://でもGitHub Pagesでも動作） -->
+  <script src="js/sound.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/games/math.js"></script>
+  <script src="js/games/word.js"></script>
+  <script src="js/games/memory.js"></script>
+  <script src="js/games/logic.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>
