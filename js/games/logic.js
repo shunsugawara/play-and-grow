@@ -228,6 +228,41 @@
       const stage = ctx.stage;
       stage.innerHTML = "";
 
+      // ボスバトルアリーナ演出（いたずらぐもボスにひらめきビーム！）
+      const remainBefore = ctx.totalRounds - ctx.roundIndex;
+      const bossArena = document.createElement("div");
+      bossArena.className = "boss-arena";
+      bossArena.innerHTML = `
+        <div class="battle-fighter">
+          <span class="fighter-emoji" id="hero-emoji">🌟</span>
+          <span class="fighter-name">ぽぽ</span>
+        </div>
+        <div class="boss-hp-wrap">
+          <div class="boss-hearts" id="boss-hearts"></div>
+        </div>
+        <div class="battle-fighter">
+          <span class="fighter-emoji" id="boss-emoji">🌩️</span>
+          <span class="fighter-name">いたずらぐも</span>
+        </div>
+        <div class="beam-line" id="beam-line"></div>
+      `;
+      stage.appendChild(bossArena);
+
+      const heartsWrap = bossArena.querySelector("#boss-hearts");
+      const bossEmojiEl = bossArena.querySelector("#boss-emoji");
+      const beamLineEl = bossArena.querySelector("#beam-line");
+
+      function renderHearts(remain) {
+        heartsWrap.innerHTML = "";
+        for (let i = 0; i < ctx.totalRounds; i++) {
+          const span = document.createElement("span");
+          span.className = i < remain ? "boss-heart" : "boss-heart lost";
+          span.textContent = "💜";
+          heartsWrap.appendChild(span);
+        }
+      }
+      renderHearts(remainBefore);
+
       const promptEl = document.createElement("h2");
       promptEl.className = "game-prompt";
       promptEl.textContent = q.prompt;
@@ -279,17 +314,28 @@
         btn.className = "choice-btn";
         renderToken(btn, tok);
 
-        btn.addEventListener("click", () => {
+        btn.addEventListener("click", (e) => {
           if (solved || !ctx.isActive()) return;
           if (tokenEquals(tok, q.answer)) {
             solved = true;
             btn.classList.add("correct");
+            window.PlayGrow.Sound.playBeam();
+            beamLineEl.classList.add("fire");
+            bossEmojiEl.classList.add("boss-hit");
+            const remainAfter = remainBefore - 1;
+            renderHearts(remainAfter);
+            if (remainAfter === 0) {
+              bossEmojiEl.textContent = "☁️😊";
+            }
+            const bossRect = bossEmojiEl.getBoundingClientRect();
+            ctx.burstAt(bossRect.left + bossRect.width / 2, bossRect.top + bossRect.height / 2, ["⚡", "✨", "🌈"]);
+            ctx.burstAt(e.clientX, e.clientY, ["✨", "⭐"]);
             if (questionCellEl) {
               questionCellEl.classList.remove("question");
               questionCellEl.innerHTML = "";
               renderToken(questionCellEl, q.answer);
             }
-            ctx.onCorrect("ひらめいたね！ だいせいかい！");
+            ctx.onCorrect(remainAfter === 0 ? "ボスを たおしたよ！ だいしょうり！" : "ひらめき ビーム ヒット！");
           } else {
             btn.classList.remove("wrong");
             void btn.offsetWidth;

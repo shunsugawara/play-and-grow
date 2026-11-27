@@ -84,7 +84,7 @@
           <span class="pad-label">${pad.name}</span>
         `;
 
-        btn.addEventListener("click", () => handlePadTap(i));
+        btn.addEventListener("click", (e) => handlePadTap(i, e));
         board.appendChild(btn);
         padElements.push(btn);
       }
@@ -133,7 +133,7 @@
         statusPill.textContent = "👆 おなじ じゅんばんで タップしてね！";
       }
 
-      async function handlePadTap(padIndex) {
+      async function handlePadTap(padIndex, e) {
         if (playing || solved || !ctx.isActive()) return;
 
         // 押した反応をすぐに出す
@@ -142,11 +142,14 @@
         if (sequence[inputIndex] === padIndex) {
           inputIndex += 1;
           updateStepDots(inputIndex);
+          if (e) {
+            ctx.burstAt(e.clientX, e.clientY, ["🎵", "💧", "✨"]);
+          }
 
           if (inputIndex === sequence.length) {
             solved = true;
             setPadsEnabled(false);
-            statusPill.textContent = "✨ ばっちり おぼえたね！";
+            statusPill.textContent = "🐬 ナイス ジャンプ！ ばっちり！";
             await sleep(260);
             if (ctx.isActive()) {
               ctx.onCorrect("すごい！ ぜんぶ あたりだよ！");

@@ -177,11 +177,12 @@
           if (usedIds.has(tile.id)) btn.classList.add("used");
           btn.textContent = tile.ch;
 
-          btn.addEventListener("click", () => {
+          btn.addEventListener("click", (e) => {
             if (solved || checking || !ctx.isActive()) return;
             if (selected.length >= chars.length) return;
             selected.push(tile);
-            window.PlayGrow.Sound.playTap();
+            window.PlayGrow.Sound.playPop();
+            ctx.burstAt(e.clientX, e.clientY, ["✨", "🍀"]);
             if (!SILENT_SINGLE_CHARS.has(tile.ch)) {
               window.PlayGrow.Sound.speak(tile.ch);
             }
@@ -199,8 +200,11 @@
         const built = selected.map((s) => s.ch).join("");
         if (built === item.word) {
           solved = true;
+          picBtn.classList.add("cheer");
+          const rect = picBtn.getBoundingClientRect();
+          ctx.burstAt(rect.left + rect.width / 2, rect.top + rect.height / 2, ["✨", "🌟", item.emoji]);
           renderSlotsAndTiles();
-          ctx.onCorrect(`せいかい！「${item.word}」が できたね！`, item.word);
+          ctx.onCorrect(`まほう せいこう！「${item.word}」が できたね！`, item.word);
         } else {
           checking = true;
           ctx.onWrong(`おしい！ もういちど ならべてみよう！`);

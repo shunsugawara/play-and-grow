@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>あそんで のびる！ | Play and Grow</title>
+  <title>あそんで のびる！ ほしの ぼうけん | Play and Grow</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
@@ -11,12 +11,13 @@
 </head>
 <body>
   <canvas id="confetti-canvas" aria-hidden="true"></canvas>
+  <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
 
   <div class="app-shell">
     <!-- ヘッダー -->
     <header class="app-header">
-      <button id="btn-logo" class="logo-btn" type="button" aria-label="ホームにもどる">
-        <span class="logo-icon" aria-hidden="true">🌱</span>
+      <button id="btn-logo" class="logo-btn" type="button" aria-label="ぼうけんマップにもどる">
+        <span class="logo-icon" aria-hidden="true">🌟</span>
         <span class="logo-text">あそんで のびる！</span>
       </button>
 
@@ -40,11 +41,25 @@
 
     <!-- メインコンテンツ -->
     <main class="app-main">
-      <!-- 1. ホーム画面 -->
-      <section id="screen-home" class="screen active" aria-label="ホームがめん">
-        <div class="home-hero">
-          <h1 class="home-title">きょうは なにで あそぶ？</h1>
+      <!-- 1. ぼうけんマップ（ホーム画面） -->
+      <section id="screen-home" class="screen active" aria-label="ぼうけんマップ">
+        <div class="story-banner">
+          <div class="story-mascot" aria-hidden="true">🌟</div>
+          <div class="story-banner-body">
+            <p class="story-banner-title">にじの しまの だいぼうけん！</p>
+            <p id="home-story-msg" class="story-banner-msg">
+              5つの ほしの かけらを あつめて、にじの おしろに ひかりを とりもどそう！
+            </p>
+            <div class="shard-tray-row">
+              <div id="shard-tray" class="shard-tray" aria-label="あつめた ほしの かけら"></div>
+              <button id="btn-watch-ending" class="ending-pill-btn" type="button" hidden>
+                🌈 エンディング
+              </button>
+            </div>
+          </div>
+        </div>
 
+        <div class="home-controls">
           <div class="difficulty-selector" role="group" aria-label="むずかしさを えらぶ">
             <button id="diff-easy" class="diff-btn active" type="button" data-difficulty="easy">
               <span class="diff-emoji" aria-hidden="true">🐣</span>
@@ -63,51 +78,53 @@
           </div>
         </div>
 
-        <div class="game-grid">
-          <button class="game-card card-math" type="button" data-game="math">
-            <div class="card-badge" id="badge-math">⭐ 0</div>
-            <div class="card-icon" aria-hidden="true">🍎</div>
-            <h2 class="card-title">かずの くに</h2>
-            <p class="card-desc" id="desc-math">いくつ あるかな？ かぞえてみよう！</p>
-            <span class="card-cta">あそぶ ▶</span>
-          </button>
+        <div id="adventure-map" class="adventure-map" aria-label="5つの ステージ"></div>
+      </section>
 
-          <button class="game-card card-word" type="button" data-game="word">
-            <div class="card-badge" id="badge-word">⭐ 0</div>
-            <div class="card-icon" aria-hidden="true">🔤</div>
-            <h2 class="card-title">ことばの もり</h2>
-            <p class="card-desc" id="desc-word">ひらがなを ならべて ことばをつくろう！</p>
-            <span class="card-cta">あそぶ ▶</span>
-          </button>
+      <!-- 2. ストーリー導入画面 -->
+      <section id="screen-story" class="screen" aria-label="おはなし">
+        <div class="story-card">
+          <div class="story-card-top">
+            <button id="btn-story-back" class="back-btn" type="button">◀ マップへ</button>
+            <span id="story-chapter-pill" class="chapter-pill">だい1しょう</span>
+            <button id="btn-story-voice" class="voice-btn" type="button">🔊 きく</button>
+          </div>
 
-          <button class="game-card card-memory" type="button" data-game="memory">
-            <div class="card-badge" id="badge-memory">⭐ 0</div>
-            <div class="card-icon" aria-hidden="true">🐬</div>
-            <h2 class="card-title">きおくの うみ</h2>
-            <p class="card-desc" id="desc-memory">ひかった じゅんばんを おぼえよう！</p>
-            <span class="card-cta">あそぶ ▶</span>
-          </button>
+          <div class="story-stage-visual">
+            <div id="story-speaker-emoji" class="story-speaker-big" aria-hidden="true">🌟</div>
+            <div id="story-scene-icon" class="story-scene-badge" aria-hidden="true">🍎</div>
+          </div>
 
-          <button class="game-card card-logic" type="button" data-game="logic">
-            <div class="card-badge" id="badge-logic">⭐ 0</div>
-            <div class="card-icon" aria-hidden="true">🧩</div>
-            <h2 class="card-title">ひらめきの やま</h2>
-            <p class="card-desc" id="desc-logic">つぎは なにが くるかな？</p>
-            <span class="card-cta">あそぶ ▶</span>
-          </button>
+          <h2 id="story-title" class="story-title">かずの フルーツばたけ</h2>
+
+          <div class="speech-bubble">
+            <div id="story-speaker-name" class="speaker-name">ぽぽ</div>
+            <p id="story-intro-text" class="speech-text"></p>
+          </div>
+
+          <div class="story-actions">
+            <button id="btn-story-start" class="primary-btn start-quest-btn" type="button">
+              🚀 ぼうけん しゅっぱつ！
+            </button>
+          </div>
         </div>
       </section>
 
-      <!-- 2. ゲーム画面 -->
+      <!-- 3. ゲーム画面 -->
       <section id="screen-game" class="screen" aria-label="ゲームがめん">
         <div class="game-topbar">
           <button id="btn-back-home" class="back-btn" type="button">
-            ◀ もどる
+            ◀ マップへ
           </button>
 
-          <div class="progress-wrap">
+          <div class="runner-wrap">
             <span id="game-mode-pill" class="mode-pill">🐣 やさしい</span>
-            <div id="game-progress" class="progress-dots" aria-label="しんこうど"></div>
+            <div id="runner-track" class="runner-track" aria-label="ぼうけんの しんこう">
+              <div class="runner-fill" id="runner-fill"></div>
+              <div id="runner-dots" class="runner-dots"></div>
+              <div id="runner-avatar" class="runner-avatar" aria-hidden="true">🌟</div>
+              <div id="runner-goal" class="runner-goal" aria-hidden="true">❤️</div>
+            </div>
           </div>
 
           <button id="btn-replay-voice" class="voice-btn" type="button" aria-label="もういちど きく">
@@ -120,12 +137,17 @@
         <div id="game-feedback" class="game-feedback" aria-live="polite"></div>
       </section>
 
-      <!-- 3. クリア画面 -->
+      <!-- 4. クリア画面 -->
       <section id="screen-result" class="screen" aria-label="クリアがめん">
         <div class="result-card">
-          <div class="result-crown" aria-hidden="true">🎉</div>
+          <div class="result-shard-banner" id="result-shard-banner">
+            <span id="result-shard-emoji" class="result-shard-emoji">❤️</span>
+            <span id="result-shard-text" class="result-shard-text">あかい ほしを とりもどしたよ！</span>
+          </div>
+
           <h2 class="result-title">すごい！ クリア！</h2>
-          <p id="result-subtitle" class="result-subtitle">ほしを 1こ ゲットしたよ！</p>
+          <p id="result-story-text" class="result-story-text"></p>
+          <p id="result-subtitle" class="result-subtitle">ほしが 1こ に なったよ！</p>
 
           <div class="sticker-reward-box">
             <p id="reward-label" class="reward-label">あたらしい シールを もらったよ！</p>
@@ -136,14 +158,43 @@
           </div>
 
           <div class="result-actions">
-            <button id="btn-play-again" class="primary-btn" type="button">もういちど あそぶ</button>
-            <button id="btn-result-stickers" class="secondary-btn" type="button">📖 ずかんを みる</button>
-            <button id="btn-result-home" class="ghost-btn" type="button">ちがう ゲームへ</button>
+            <button id="btn-next-chapter" class="primary-btn" type="button">つぎの ぼうけんへ！ ▶</button>
+            <div class="result-sub-actions">
+              <button id="btn-play-again" class="secondary-btn" type="button">もういちど</button>
+              <button id="btn-result-stickers" class="secondary-btn" type="button">📖 ずかん</button>
+              <button id="btn-result-home" class="ghost-btn" type="button">🗺️ マップ</button>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- 4. シールずかん画面 -->
+      <!-- 5. グランドエンディング画面 -->
+      <section id="screen-ending" class="screen" aria-label="エンディング">
+        <div class="ending-card">
+          <div class="ending-sky">
+            <div class="ending-rainbow" aria-hidden="true">🌈</div>
+            <div class="ending-shards" aria-hidden="true">
+              <span>❤️</span><span>💚</span><span>💙</span><span>💛</span><span>🌈</span>
+            </div>
+            <div class="ending-cast" aria-hidden="true">
+              <span>🌟</span>
+              <span class="ending-castle">🏰</span>
+              <span>☁️😊</span>
+            </div>
+          </div>
+
+          <h2 id="ending-title" class="ending-title">にじの おしろに ひかりが もどったよ！</h2>
+          <p id="ending-subtitle" class="ending-subtitle">5つの ほしが ぜんぶ あつまったね！</p>
+          <p id="ending-text" class="ending-text"></p>
+
+          <div class="ending-actions">
+            <button id="btn-ending-voice" class="secondary-btn" type="button">🔊 おはなしを きく</button>
+            <button id="btn-ending-home" class="primary-btn" type="button">🗺️ マップへ もどる</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. シールずかん画面 -->
       <section id="screen-stickers" class="screen" aria-label="シールずかん">
         <div class="stickers-header">
           <button id="btn-stickers-back" class="back-btn" type="button">◀ もどる</button>
@@ -165,32 +216,33 @@
       </div>
       <div class="modal-body">
         <p class="parents-lead">
-          「あそんで のびる！」は、5歳〜小学1年生のお子さまが楽しく遊びながら、学びの土台となる<strong>認知能力</strong>と<strong>基礎学力</strong>を自然に伸ばせるよう設計したミニゲーム集です。
+          「あそんで のびる！」は、5歳〜小学1年生のお子さまが冒険ストーリーとアクションゲームを楽しみながら、学びの土台となる<strong>認知能力（実行機能）</strong>と<strong>基礎学力</strong>を自然に伸ばせるよう設計しています。
         </p>
 
-        <h3>4つのゲームと育つ力</h3>
+        <h3>5つの章と育つ力</h3>
         <ul class="parents-list">
-          <li><strong>🍎 かずの くに（数・算数）</strong>：パッと数をつかむ力（サブタイジング）、5や10のまとまり、たしざん・ひきざん（くり上がり・くり下がりの土台）を育てます。フルーツをタップすると声に出して一緒に数えられます。</li>
-          <li><strong>🔤 ことばの もり（言葉・ひらがな）</strong>：ことばを音のまとまりに分けて組み立てる力（音韻意識）と、ひらがな・濁音・拗音の読み書きの土台を育てます。</li>
-          <li><strong>🐬 きおくの うみ（ワーキングメモリ・注意力）</strong>：光と音の順番を一時的に覚えて再現する力（視空間・聴覚ワーキングメモリ）を鍛えます。暗算や文章読解の大切な土台です。</li>
-          <li><strong>🧩 ひらめきの やま（論理・空間認識）</strong>：並びの法則や色×形のルールを見つけ出す力（帰納的推論・流動性知能）を楽しく育てます。</li>
+          <li><strong>🍎 第1章 かずの フルーツばたけ</strong>：パッと数をつかむ力（サブタイジング）、5・10のまとまり、たし算・ひき算をふうせんキャッチで楽しく育てます。</li>
+          <li><strong>🔤 第2章 ことばの まほうのもり</strong>：ことばを音に分解して組み立てる力（音韻意識）と、ひらがな・濁音・拗音の読み書きの土台を育てます。</li>
+          <li><strong>🐬 第3章 きおくの イルカうみ</strong>：光と音の順番を一時的に覚えて再現する力（ワーキングメモリ）を鍛えます。暗算や文章読解の大切な土台です。</li>
+          <li><strong>⚡ 第4章 とびだせ！ ほしキャッチ（アクション）</strong>：飛び出すターゲットを素早く見分けて「押す・ガマンする」を切り替える力（抑制制御・選択的注意・認知的柔軟性）を鍛えます。</li>
+          <li><strong>🏰 第5章 にじのおしろ ひらめきバトル</strong>：並びの法則や色×形のルールを見つけ出す力（流動性知能・推論力）で、ボスにビームを当てて倒します。</li>
         </ul>
 
         <h3>おすすめの遊び方</h3>
-        <p>1回5問でテンポよく終わるため、1日10〜15分程度を目安に「今日はどれで遊ぶ？」と親子で声をかけながら遊ぶのがおすすめです。間違えてもヒントが出る安心設計になっています。</p>
+        <p>物語順のガイド（「つぎは ここ！」）に沿って進めることも、お子さまの気分に合わせて好きな章から遊ぶこともできます。1日10〜15分程度を目安にお楽しみください。</p>
 
         <div class="parents-settings">
           <h3>せってい・きろく</h3>
           <label class="toggle-row">
-            <span>こうかおん（ピンポン音など）</span>
+            <span>こうかおん（ピンポン・ビーム音など）</span>
             <input id="setting-sound" type="checkbox" checked>
           </label>
           <label class="toggle-row">
-            <span>もんだいの おんせい よみあげ</span>
+            <span>おはなし・もんだいの おんせい よみあげ</span>
             <input id="setting-speech" type="checkbox" checked>
           </label>
           <div class="reset-row">
-            <button id="btn-reset-data" class="danger-btn" type="button">きろく（ほし・シール）を リセット</button>
+            <button id="btn-reset-data" class="danger-btn" type="button">きろく（ぼうけん・シール）を リセット</button>
           </div>
         </div>
       </div>
@@ -200,9 +252,11 @@
   <!-- スクリプト（ビルド不要でfile://でもGitHub Pagesでも動作） -->
   <script src="js/sound.js"></script>
   <script src="js/storage.js"></script>
+  <script src="js/story.js"></script>
   <script src="js/games/math.js"></script>
   <script src="js/games/word.js"></script>
   <script src="js/games/memory.js"></script>
+  <script src="js/games/action.js"></script>
   <script src="js/games/logic.js"></script>
   <script src="js/app.js"></script>
 </body>

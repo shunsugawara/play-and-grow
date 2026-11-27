@@ -291,20 +291,22 @@
       const choiceGrid = document.createElement("div");
       choiceGrid.className = "choice-grid";
 
-      q.choices.forEach((num) => {
+      q.choices.forEach((num, idx) => {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "choice-btn";
+        btn.className = `choice-btn balloon-btn balloon-c${idx % 4}`;
         btn.textContent = String(num);
 
-        btn.addEventListener("click", () => {
+        btn.addEventListener("click", (e) => {
           if (solved || !ctx.isActive()) return;
           if (num === q.answer) {
             solved = true;
             btn.classList.add("correct");
+            window.PlayGrow.Sound.playPop();
+            ctx.burstAt(e.clientX, e.clientY, ["🎈", "✨", "⭐"]);
             const blank = visualBox.querySelector(".eq-blank");
             if (blank) blank.textContent = String(q.answer);
-            ctx.onCorrect(`せいかい！ ${q.answer} だね！`);
+            ctx.onCorrect(`パーン！ せいかい！ ${q.answer} だね！`);
           } else {
             btn.classList.remove("wrong");
             void btn.offsetWidth;

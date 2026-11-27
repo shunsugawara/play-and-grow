@@ -30,18 +30,21 @@
     { id: "ufo", emoji: "🛸", name: "ゆーふぉー", bg: "#ede9fe" }
   ];
 
+  const GAME_IDS = ["math", "word", "memory", "action", "logic"];
+
   function defaultState() {
+    const clears = {};
+    GAME_IDS.forEach((id) => {
+      clears[id] = { easy: 0, normal: 0 };
+    });
     return {
       stars: 0,
       difficulty: "easy",
       muted: false,
       speechEnabled: true,
-      clears: {
-        math: { easy: 0, normal: 0 },
-        word: { easy: 0, normal: 0 },
-        memory: { easy: 0, normal: 0 },
-        logic: { easy: 0, normal: 0 }
-      },
+      clears,
+      shards: [],
+      endingSeen: false,
       stickers: []
     };
   }
@@ -52,15 +55,19 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return fallback;
       const parsed = JSON.parse(raw);
+      const mergedClears = {};
+      GAME_IDS.forEach((id) => {
+        mergedClears[id] = {
+          ...fallback.clears[id],
+          ...(parsed.clears && parsed.clears[id])
+        };
+      });
       return {
         ...fallback,
         ...parsed,
-        clears: {
-          math: { ...fallback.clears.math, ...(parsed.clears && parsed.clears.math) },
-          word: { ...fallback.clears.word, ...(parsed.clears && parsed.clears.word) },
-          memory: { ...fallback.clears.memory, ...(parsed.clears && parsed.clears.memory) },
-          logic: { ...fallback.clears.logic, ...(parsed.clears && parsed.clears.logic) }
-        },
+        clears: mergedClears,
+        shards: Array.isArray(parsed.shards) ? parsed.shards : [],
+        endingSeen: Boolean(parsed.endingSeen),
         stickers: Array.isArray(parsed.stickers) ? parsed.stickers : []
       };
     } catch (_) {
@@ -71,9 +78,7 @@
   function save(state) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (_) {
-      // ストレージ制限時はメモリ上のみで続行
-    }
+    } catch (_) {}
   }
 
   function recordClear(gameId, difficulty) {
@@ -84,21 +89,40 @@
     }
     state.clears[gameId][difficulty] = (state.clears[gameId][difficulty] || 0) + 1;
 
+    let isNewShard = false;
+    if (!state.shards.includes(gameId)) {
+      state.shards.push(gameId);
+      isNewShard = true;
+    }
+
+    const allShardsCollected = GAME_IDS.every((id) => state.shards.includes(id));
+    const triggerEnding = allShardsCollected && !state.endingSeen;
+    if (triggerEnding) {
+      state.endingSeen = true;
+    }
+
     const locked = STICKERS.filter((s) => !state.stickers.includes(s.id));
     let sticker;
-    let isNew = false;
+    let isNewSticker = false;
 
     if (locked.length > 0) {
       sticker = locked[Math.floor(Math.random() * locked.length)];
       state.stickers.push(sticker.id);
-      isNew = true;
+      isNewSticker = true;
     } else {
       sticker = STICKERS[Math.floor(Math.random() * STICKERS.length)];
-      isNew = false;
+      isNewSticker = false;
     }
 
     save(state);
-    return { state, sticker, isNew };
+    return {
+      state,
+      sticker,
+      isNew: isNewSticker,
+      isNewShard,
+      allShardsCollected,
+      triggerEnding
+    };
   }
 
   function reset() {
@@ -109,6 +133,7 @@
 
   window.PlayGrow.Storage = {
     STICKERS,
+    GAME_IDS,
     load,
     save,
     recordClear,
