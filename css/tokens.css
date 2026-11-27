@@ -1,0 +1,28 @@
+:root {
+  /* 深宇宙パレット（高コントラスト・無音環境でも鮮やか） */
+  --bg-deep: #090d24;
+  --bg-mid: #141c44;
+  --surface: rgba(24, 33, 74, 0.88);
+  --surface-solid: #18214a;
+  --surface-border: rgba(148, 163, 184, 0.24);
+
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+
+  --accent-cyan: #38bdf8;
+  --accent-gold: #fde047;
+  --accent-pink: #f472b6;
+  --accent-mint: #34d399;
+  --accent-violet: #a78bfa;
+  --accent-coral: #fb7185;
+
+  /* タッチ最小サイズ保証（WCAG / HIG 44px以上 -> 48px基準） */
+  --touch-min: 48px;
+  --radius-xl: 28px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  --font-ui: ui-rounded, "Hiragino Maru Gothic ProN", "Yu Gothic", system-ui, -apple-system, sans-serif;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
