@@ -165,6 +165,32 @@ export function getOrbitCatchParams(skill) {
 }
 
 /**
+ * Game 4/5: HiraganaBeat & KanjiSlash（書き順なぞり × リズムアクション）パラメータ算出
+ */
+export function getTraceRhythmParams(skill) {
+  const s = clamp(Number(skill ?? 1.5), SKILL_MIN, SKILL_MAX);
+  const u = s / SKILL_MAX;
+
+  const bpm = Math.round(78 + 38 * u); // 78..116
+  const tolerance = round2(clamp(0.18 - 0.055 * u, 0.125, 0.18));
+  const maxTier = s >= 3.2 ? 2 : 1;
+  const ghostGuide = s >= 6.0;
+  const guideOpacity = ghostGuide ? round2(clamp(0.45 - (s - 6.0) * 0.07, 0.16, 0.45)) : 0.85;
+  const targetReactionMs = Math.round(2400 - 1100 * u);
+
+  return {
+    skill: s,
+    bpm,
+    beatIntervalMs: Math.round(60000 / bpm),
+    tolerance,
+    maxTier,
+    ghostGuide,
+    guideOpacity,
+    targetReactionMs
+  };
+}
+
+/**
  * 保護者ダッシュボード用の2大認知ドメインスコア（0..100）を算出する。
  */
 export function computeDomainScores(gamesMap) {
@@ -172,8 +198,23 @@ export function computeDomainScores(gamesMap) {
   const spin = clamp(Number(gamesMap?.spinGate?.skill ?? 1.5), SKILL_MIN, SKILL_MAX);
   const orbit = clamp(Number(gamesMap?.orbitCatch?.skill ?? 1.5), SKILL_MIN, SKILL_MAX);
 
-  const spatial = Math.round((0.40 * spin + 0.35 * orbit + 0.25 * star) * 10);
-  const workingMemory = Math.round((0.45 * star + 0.30 * orbit + 0.25 * spin) * 10);
+  const hasTrace = gamesMap?.hiraganaBeat !== undefined || gamesMap?.kanjiSlash !== undefined;
+  if (!hasTrace) {
+    const spatial = Math.round((0.40 * spin + 0.35 * orbit + 0.25 * star) * 10);
+    const workingMemory = Math.round((0.45 * star + 0.30 * orbit + 0.25 * spin) * 10);
+    return {
+      spatial: clamp(spatial, 0, 100),
+      workingMemory: clamp(workingMemory, 0, 100)
+    };
+  }
+
+  const hira = clamp(Number(gamesMap?.hiraganaBeat?.skill ?? 1.5), SKILL_MIN, SKILL_MAX);
+  const kanji = clamp(Number(gamesMap?.kanjiSlash?.skill ?? 1.5), SKILL_MIN, SKILL_MAX);
+  const traceAvg = (hira + kanji) / 2;
+
+  // なぞり書き（字形空間把握＋筆順の順序記憶）を両ドメインへ統合
+  const spatial = Math.round((0.32 * spin + 0.28 * orbit + 0.20 * star + 0.20 * traceAvg) * 10);
+  const workingMemory = Math.round((0.35 * star + 0.25 * orbit + 0.20 * spin + 0.20 * traceAvg) * 10);
 
   return {
     spatial: clamp(spatial, 0, 100),

@@ -8,6 +8,7 @@ import { SoundSynth } from "./audio/synth.js";
 import { StarStepGame } from "./games/starStep.js";
 import { SpinGateGame } from "./games/spinGate.js";
 import { OrbitCatchGame } from "./games/orbitCatch.js";
+import { HiraganaBeatGame, KanjiSlashGame } from "./games/traceRhythm.js";
 import { HomeView, renderEggDots } from "./ui/homeView.js";
 import { CollectionView } from "./ui/collectionView.js";
 import { ParentDashboard } from "./ui/parentDashboard.js";
@@ -15,7 +16,9 @@ import { ParentDashboard } from "./ui/parentDashboard.js";
 const GAME_CONSTRUCTORS = {
   starStep: StarStepGame,
   spinGate: SpinGateGame,
-  orbitCatch: OrbitCatchGame
+  orbitCatch: OrbitCatchGame,
+  hiraganaBeat: HiraganaBeatGame,
+  kanjiSlash: KanjiSlashGame
 };
 
 class App {

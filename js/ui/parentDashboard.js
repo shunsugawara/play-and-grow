@@ -9,6 +9,8 @@ const HOLD_MS = 1400;
 const RING_CIRCUMFERENCE = 145;
 
 const GAME_LABELS = [
+  { id: "hiraganaBeat", name: "HiraganaBeat（ひらがな筆順×リズム）", color: "#fb923c" },
+  { id: "kanjiSlash", name: "KanjiSlash（漢字筆順×アクション）", color: "#a78bfa" },
   { id: "starStep", name: "StarStep（記憶×リズムホップ）", color: "#38bdf8" },
   { id: "spinGate", name: "SpinGate（空間回転×記憶）", color: "#f472b6" },
   { id: "orbitCatch", name: "OrbitCatch（軌道予測×順序）", color: "#34d399" }

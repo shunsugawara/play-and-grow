@@ -20,6 +20,8 @@
     import { computeTrajectory, createOrder, evaluateBallCatch, evaluateBallPass, HAZARD_TYPE } from "../js/games/orbitCatchLogic.js";
     import { StorageManager, EGG_GOAL } from "../js/core/storage.js";
     import { CREATURE_IDS } from "../js/core/creatures.js";
+    import { resamplePolyline, evaluateStrokeTrace, toPoints } from "../js/games/traceLogic.js";
+    import { HIRAGANA_GLYPHS, KANJI_GLYPHS } from "../js/games/glyphData.js";
 
     const logs = [];
     let passed = 0;
@@ -86,6 +88,14 @@
       const mgr = new StorageManager({ getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, v) });
       const res = mgr.recordSessionComplete("starStep", EGG_GOAL, 100, CREATURE_IDS, () => 0);
       assert(res.hatchedCreatureId === CREATURE_IDS[0]);
+    });
+
+    test("TraceRhythm forward/reverse & glyph bounds", () => {
+      const tpl = toPoints([[0.2, 0.3], [0.8, 0.3]]);
+      const fwd = resamplePolyline(tpl, 16);
+      assert(evaluateStrokeTrace(tpl, fwd, { beatPhase: 0.05 }).grade === "perfect");
+      assert(evaluateStrokeTrace(tpl, fwd.slice().reverse()).reason === "reverse");
+      assert(HIRAGANA_GLYPHS.length >= 16 && KANJI_GLYPHS.length >= 20);
     });
 
     const out = document.getElementById("out");

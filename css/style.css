@@ -445,6 +445,22 @@ button:focus-visible {
   transform: translateY(4px);
 }
 
+.game-card.card-hira {
+  background: linear-gradient(135deg, #fff7ed 0%, #fed7aa 100%);
+  border-color: #fb923c;
+  box-shadow: 0 7px 0 #ea580c, var(--shadow-card);
+}
+.game-card.card-hira:active { box-shadow: 0 2px 0 #ea580c; }
+.game-card.card-hira .card-play-btn { background: #ea580c; }
+
+.game-card.card-kanji {
+  background: linear-gradient(135deg, #f3e8ff 0%, #ddd6fe 100%);
+  border-color: #a78bfa;
+  box-shadow: 0 7px 0 #7c3aed, var(--shadow-card);
+}
+.game-card.card-kanji:active { box-shadow: 0 2px 0 #7c3aed; }
+.game-card.card-kanji .card-play-btn { background: #7c3aed; }
+
 .game-card.card-star {
   background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
   border-color: #38bdf8;

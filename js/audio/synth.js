@@ -150,6 +150,27 @@ export class SoundSynth {
     this._tone(300, { duration: 0.26, type: "sine", volume: 0.12, endFreq: 600 });
   }
 
+  playSlash(combo = 1, isPerfect = false) {
+    // 書き順なぞり成功時の爽快な斬撃・魔法筆サウンド
+    this._noiseBurst({ duration: 0.06, volume: 0.09, highpass: 2000 });
+    const hz = PENTA_HZ[Math.min(combo, PENTA_HZ.length - 1)];
+    this._tone(hz * 0.7, { duration: 0.13, type: "triangle", volume: 0.19, endFreq: hz * 1.1 });
+    if (isPerfect) {
+      this._tone(hz * 1.5, { start: 0.04, duration: 0.2, type: "sine", volume: 0.14 });
+    }
+  }
+
+  playCharClear() {
+    [2, 3, 5].forEach((idx, i) => {
+      this._tone(PENTA_HZ[idx], {
+        start: i * 0.06,
+        duration: 0.24,
+        type: "triangle",
+        volume: 0.18
+      });
+    });
+  }
+
   playFanfare() {
     [0, 2, 3, 5].forEach((idx, i) => {
       this._tone(PENTA_HZ[idx], {
