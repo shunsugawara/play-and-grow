@@ -71,7 +71,8 @@ export function resamplePolyline(points, count = 20) {
 export function advanceTraceProgress(resampledTemplate, userPoint, currentIndex, tolerance = 0.16) {
   const n = resampledTemplate.length;
   if (n === 0) return 0;
-  const maxJump = Math.max(3, Math.ceil(n * 0.25));
+  // ループ画（す・あ・の）の自己交差でショートカットしないよう最大前進幅を抑制
+  const maxJump = Math.max(2, Math.min(4, Math.ceil(n * 0.16)));
   const limit = Math.min(n - 1, currentIndex + maxJump);
 
   let best = currentIndex;

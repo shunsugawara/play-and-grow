@@ -58,6 +58,7 @@ export class TraceRhythmGame {
 
     // なぞり状態
     this.isDrawing = false;
+    this.waitForLift = false;
     this.userPoints = [];
     this.liveProgress = 0;
     this.showFingerDemo = true;
@@ -200,7 +201,7 @@ export class TraceRhythmGame {
   _handlePointerDown(e) {
     e.preventDefault();
     this.synth.unlock();
-    if (this.done || this.enemyDefeated || this.charClearTimer > 0) return;
+    if (this.done || this.enemyDefeated || this.charClearTimer > 0 || this.waitForLift) return;
 
     const p = this._screenToPad(e.clientX, e.clientY);
     // パッド付近でタッチされたら描画開始（少し余裕を持たせる）
@@ -257,11 +258,13 @@ export class TraceRhythmGame {
     // 終点（92%以上）まで正しく到達した瞬間に気持ちよく自動確定！
     if (this.resampledCurrent.length > 1 && this.liveProgress >= this.resampledCurrent.length - 2) {
       this.isDrawing = false;
+      this.waitForLift = true;
       this._resolveStroke();
     }
   }
 
   _handlePointerUp() {
+    this.waitForLift = false;
     if (!this.isDrawing) return;
     this.isDrawing = false;
     this._resolveStroke();
@@ -640,12 +643,29 @@ export class TraceRhythmGame {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 1. まだ書いていない未来の画（全体の形がうっすら見える）
+    // 1. まだ書いていない未来の画（全体の形と控えめな書き順番号が見える）
     for (let i = this.strokeIndex + 1; i < this.currentStrokes.length; i++) {
       this._drawPolyline(ctx, this.currentStrokes[i], {
-        color: `rgba(148, 163, 184, ${(this.params.guideOpacity * 0.32).toFixed(2)})`,
+        color: `rgba(148, 163, 184, ${(this.params.guideOpacity * 0.34).toFixed(2)})`,
         width: size * 0.065
       });
+      if (!this.params.ghostGuide && this.currentStrokes[i].length > 0) {
+        const sp = this._padToScreen(this.currentStrokes[i][0]);
+        ctx.save();
+        ctx.fillStyle = "rgba(51, 65, 85, 0.85)";
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.6)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = "900 11px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(i + 1), sp.x, sp.y + 0.5);
+        ctx.restore();
+      }
     }
 
     // 2. 書き終えた画（光り輝く完成筆跡）
@@ -668,6 +688,9 @@ export class TraceRhythmGame {
         width: size * 0.085,
         dashed: this.params.ghostGuide && this.reverseWarningTimer <= 0
       });
+
+      // 書き方向が一目でわかる矢印マーカー（▶）
+      this._drawDirectionArrows(ctx, tpl, guideAlpha);
 
       // なぞり済み進捗（リアルタイムに虹色・黄金に塗られる！）
       if (this.liveProgress > 0) {
@@ -756,6 +779,30 @@ export class TraceRhythmGame {
     ctx.fillText(`${this.currentGlyph.emoji} ${this.currentGlyph.reading}`, x + 49, y + size - 23);
     ctx.restore();
 
+    ctx.restore();
+  }
+
+  _drawDirectionArrows(ctx, tpl, alpha) {
+    if (!tpl || tpl.length < 5) return;
+    const indices = [Math.floor(tpl.length * 0.38), Math.floor(tpl.length * 0.72)];
+    ctx.save();
+    ctx.fillStyle = `rgba(125, 211, 252, ${(alpha * 0.78).toFixed(2)})`;
+    for (const idx of indices) {
+      const p0 = this._padToScreen(tpl[Math.max(0, idx - 1)]);
+      const p1 = this._padToScreen(tpl[Math.min(tpl.length - 1, idx + 1)]);
+      const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+      const mid = this._padToScreen(tpl[idx]);
+      ctx.save();
+      ctx.translate(mid.x, mid.y);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(7, 0);
+      ctx.lineTo(-5, -5.5);
+      ctx.lineTo(-5, 5.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
   }
 

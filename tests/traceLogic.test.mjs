@@ -56,6 +56,11 @@ describe("TraceRhythm Logic & Glyph Data", () => {
         for (const [x, y] of stroke) {
           assert.ok(x >= 0 && x <= 1 && y >= 0 && y <= 1, `out of bounds (${x},${y}) in ${g.char}`);
         }
+        // 全文字・全画が順方向になぞって100%合格することを確認
+        const pts = toPoints(stroke);
+        const resampled = resamplePolyline(pts, 22);
+        const fwd = evaluateStrokeTrace(pts, resampled, { tolerance: 0.14 });
+        assert.equal(fwd.hit, true, `forward trace should pass for ${g.char}`);
       }
     }
   });

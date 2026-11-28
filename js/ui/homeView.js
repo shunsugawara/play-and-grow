@@ -37,13 +37,13 @@ const GAME_CARDS_META = [
     ariaLabel: "かんじスラッシュ（漢字書き順リズムアクション）",
     svg: `
       <svg viewBox="0 0 80 80" class="card-visual-svg" aria-hidden="true">
-        <path d="M40 16 V54 C36 62 24 68 18 70" fill="none" stroke="#f472b6" stroke-width="5" stroke-linecap="round"/>
-        <path d="M40 46 L62 68" stroke="#fde047" stroke-width="5" stroke-linecap="round"/>
-        <path d="M22 32 L18 44" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
-        <path d="M60 28 L52 40" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+        <path d="M18 30 L24 44" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+        <path d="M62 28 L52 40" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+        <path d="M40 16 V48 C36 60 24 68 16 70" fill="none" stroke="#f472b6" stroke-width="5" stroke-linecap="round"/>
+        <path d="M39 46 L64 68" stroke="#fde047" stroke-width="5" stroke-linecap="round"/>
         <line x1="14" y1="64" x2="66" y2="16" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
-        <circle cx="22" cy="32" r="6" fill="#fde047" stroke="#0f172a" stroke-width="2"/>
-        <text x="22" y="35" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="900">1</text>
+        <circle cx="18" cy="30" r="6" fill="#fde047" stroke="#0f172a" stroke-width="2"/>
+        <text x="18" y="33" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="900">1</text>
       </svg>
     `
   },
