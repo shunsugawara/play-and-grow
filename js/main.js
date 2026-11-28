@@ -9,7 +9,7 @@ import { StarStepGame } from "./games/starStep.js";
 import { SpinGateGame } from "./games/spinGate.js";
 import { OrbitCatchGame } from "./games/orbitCatch.js";
 import { HiraganaBeatGame, KanjiSlashGame } from "./games/traceRhythm.js";
-import { ReadHopGame } from "./games/readHop.js";
+import { ReadHopGame } from "./games/readHop.js?v=7";
 import { HomeView, renderEggDots } from "./ui/homeView.js";
 import { CollectionView } from "./ui/collectionView.js";
 import { ParentDashboard } from "./ui/parentDashboard.js";

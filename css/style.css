@@ -656,6 +656,170 @@ button:focus-visible {
   touch-action: none;
 }
 
+/* ===== よんでぴょん！（ReadHop）高コントラストDOM絵本オーバーレイ ===== */
+.readhop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 132px 14px 18px;
+  pointer-events: none;
+}
+
+.readhop-overlay.is-quiz {
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.readhop-chunks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: auto 0;
+  pointer-events: auto;
+}
+
+.readhop-overlay.is-quiz .readhop-chunks-grid {
+  margin: 0;
+  gap: 7px;
+}
+
+.readhop-chunk {
+  position: relative;
+  min-height: 76px;
+  padding: 16px 8px 10px;
+  border-radius: 20px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 2.5px solid rgba(148, 163, 184, 0.38);
+  color: #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  transition: transform 0.14s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.readhop-overlay.is-quiz .readhop-chunk {
+  min-height: 46px;
+  padding: 10px 6px 6px;
+  border-radius: 14px;
+}
+
+.readhop-chunk.is-current {
+  background: #ffffff;
+  color: #1e293b;
+  border: 4px solid #facc15;
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.55), 0 6px 0 #ca8a04;
+  transform: scale(1.03);
+}
+
+.readhop-chunk.is-done {
+  background: rgba(16, 185, 129, 0.28);
+  border-color: #34d399;
+  color: #ffffff;
+}
+
+.readhop-overlay.is-quiz .readhop-chunk.is-done {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: #7dd3fc;
+  color: #0f172a;
+}
+
+.readhop-chunk-text {
+  font-size: clamp(1.22rem, 5.2vw, 1.55rem);
+  font-weight: 900;
+  line-height: 1.35;
+  letter-spacing: 0.03em;
+}
+
+.readhop-overlay.is-quiz .readhop-chunk-text {
+  font-size: clamp(0.95rem, 3.8vw, 1.12rem);
+}
+
+.readhop-chunk ruby {
+  ruby-position: over;
+}
+
+.readhop-chunk rt {
+  font-size: 0.52em;
+  font-weight: 800;
+  color: #0284c7;
+}
+
+.readhop-chunk:not(.is-current):not(.is-done) rt {
+  color: #7dd3fc;
+}
+
+.readhop-star-mark {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  color: #fde047;
+  font-size: 0.95rem;
+}
+
+.readhop-hand-hint {
+  position: absolute;
+  bottom: -14px;
+  right: 8px;
+  font-size: 1.8rem;
+  animation: gentleBob 1s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.readhop-quiz-prompt {
+  text-align: center;
+  font-size: 1rem;
+  font-weight: 900;
+  color: #fde047;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  padding: 2px 6px;
+}
+
+.readhop-quiz-prompt[hidden],
+.readhop-controls[hidden] {
+  display: none;
+}
+
+.readhop-controls {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.readhop-btn-listen {
+  min-height: 58px;
+  border-radius: 20px;
+  background: rgba(14, 165, 233, 0.25);
+  border: 2.5px solid #38bdf8;
+  color: #e0f2fe;
+  font-size: 1.05rem;
+  font-weight: 900;
+}
+
+.readhop-btn-listen:active {
+  transform: scale(0.95);
+}
+
+.readhop-btn-next {
+  min-height: 58px;
+  border-radius: 22px;
+  background: linear-gradient(135deg, #34d399, #059669);
+  border: 3px solid #a7f3d0;
+  box-shadow: 0 6px 0 #047857;
+  color: #ffffff;
+  font-size: 1.25rem;
+  font-weight: 900;
+}
+
+.readhop-btn-next:active {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 #047857;
+}
+
 /* ===== リザルト＆たまご孵化オーバーレイ ===== */
 .overlay-backdrop {
   position: fixed;

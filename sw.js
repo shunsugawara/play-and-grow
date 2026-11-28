@@ -2,7 +2,7 @@
  * LumiHop オフライン対応 Service Worker（Network-First + Cache Fallback）
  * オンライン時は最新デザイン・修正を即反映し、オフライン時はキャッシュから100%起動する。
  */
-const CACHE_NAME = "lumihop-cache-v6";
+const CACHE_NAME = "lumihop-cache-v7";
 
 const PRECACHE_URLS = [
   "./",
@@ -55,7 +55,7 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: "no-cache" })
       .then((res) => {
         if (res && res.status === 200 && res.type === "basic") {
           const copy = res.clone();

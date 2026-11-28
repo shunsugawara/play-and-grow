@@ -123,6 +123,16 @@ export class StorageManager {
     return this.state.profiles[this.state.activeProfileId];
   }
 
+  getGameStats(gameId) {
+    const profile = this.getActiveProfile();
+    if (!profile.games[gameId]) {
+      const meta = PROFILES.find((p) => p.id === profile.id) || PROFILES[0];
+      profile.games[gameId] = createGameStats(meta.initialSkill);
+      this.save();
+    }
+    return profile.games[gameId];
+  }
+
   setActiveProfile(profileId) {
     if (!this.state.profiles[profileId]) return this.getActiveProfile();
     this.state.activeProfileId = profileId;
