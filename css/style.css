@@ -445,6 +445,14 @@ button:focus-visible {
   transform: translateY(4px);
 }
 
+.game-card.card-read {
+  background: linear-gradient(135deg, #f0fdfa 0%, #99f6e4 100%);
+  border-color: #2dd4bf;
+  box-shadow: 0 7px 0 #0d9488, var(--shadow-card);
+}
+.game-card.card-read:active { box-shadow: 0 2px 0 #0d9488; }
+.game-card.card-read .card-play-btn { background: #0d9488; }
+
 .game-card.card-hira {
   background: linear-gradient(135deg, #fff7ed 0%, #fed7aa 100%);
   border-color: #fb923c;

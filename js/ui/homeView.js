@@ -13,6 +13,26 @@ const PROFILE_MASCOTS = {
 
 const GAME_CARDS_META = [
   {
+    id: "readHop",
+    name: "よんで ぴょん！",
+    cardClass: "card-read",
+    tagIcons: "📖 ➔ 🐾",
+    ariaLabel: "よんでぴょん（小学1年生の音読と読解アクション）",
+    svg: `
+      <svg viewBox="0 0 80 80" class="card-visual-svg" aria-hidden="true">
+        <path d="M12 56 Q26 50 40 56 Q54 50 68 56 L68 24 Q54 18 40 24 Q26 18 12 24 Z" fill="#1e3a8a" stroke="#7dd3fc" stroke-width="2.5"/>
+        <line x1="40" y1="24" x2="40" y2="56" stroke="#7dd3fc" stroke-width="2"/>
+        <line x1="18" y1="34" x2="34" y2="34" stroke="#fde047" stroke-width="3.5" stroke-linecap="round"/>
+        <line x1="18" y1="43" x2="32" y2="43" stroke="#bae6fd" stroke-width="3" stroke-linecap="round"/>
+        <line x1="46" y1="34" x2="62" y2="34" stroke="#34d399" stroke-width="3.5" stroke-linecap="round"/>
+        <line x1="46" y1="43" x2="60" y2="43" stroke="#bae6fd" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="54" cy="18" r="9" fill="#fde047"/>
+        <circle cx="51" cy="17" r="1.6" fill="#0f172a"/>
+        <circle cx="57" cy="17" r="1.6" fill="#0f172a"/>
+      </svg>
+    `
+  },
+  {
     id: "hiraganaBeat",
     name: "ひらがな ビート",
     cardClass: "card-hira",

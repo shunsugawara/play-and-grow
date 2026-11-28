@@ -6,7 +6,7 @@ import { updateDDAState } from "./dda.js";
 
 export const STORAGE_KEY = "lumihop_save_v1";
 export const EGG_GOAL = 5;
-export const GAME_IDS = ["starStep", "spinGate", "orbitCatch", "hiraganaBeat", "kanjiSlash"];
+export const GAME_IDS = ["starStep", "spinGate", "orbitCatch", "hiraganaBeat", "kanjiSlash", "readHop"];
 
 export const PROFILES = [
   { id: "chick", emoji: "🐣", ageHint: "5さい", initialSkill: 1.5, color: "#fde047" },

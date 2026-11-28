@@ -191,6 +191,27 @@ export function getTraceRhythmParams(skill) {
 }
 
 /**
+ * Game 6: ReadHop（よんで ぴょん！音読×読解アクション）パラメータ算出
+ */
+export function getReadHopParams(skill) {
+  const s = clamp(Number(skill ?? 1.5), SKILL_MIN, SKILL_MAX);
+  const u = s / SKILL_MAX;
+
+  const maxTier = s < 2.8 ? 1 : (s < 5.8 ? 2 : 3);
+  const rubyOpacity = s >= 8.0 ? 0.45 : 0.95;
+  const bubbleFloatSpeed = round2(1.6 + 1.4 * u);
+  const targetReactionMs = Math.round(2800 - 1100 * u);
+
+  return {
+    skill: s,
+    maxTier,
+    rubyOpacity,
+    bubbleFloatSpeed,
+    targetReactionMs
+  };
+}
+
+/**
  * 保護者ダッシュボード用の2大認知ドメインスコア（0..100）を算出する。
  */
 export function computeDomainScores(gamesMap) {

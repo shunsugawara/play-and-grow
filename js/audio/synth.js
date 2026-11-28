@@ -199,4 +199,24 @@ export class SoundSynth {
     this._tone(base, { duration: 0.1, type: "sine", volume: 0.15, endFreq: base * 1.35 });
     this._tone(base * 1.2, { start: 0.09, duration: 0.13, type: "triangle", volume: 0.14, endFreq: base * 1.5 });
   }
+
+  speakJapanese(text) {
+    if (this.muted || !text) return;
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "ja-JP";
+      utter.rate = 0.88;
+      utter.pitch = 1.1;
+      window.speechSynthesis.speak(utter);
+    } catch (_) {}
+  }
+
+  stopSpeech() {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+    } catch (_) {}
+  }
 }

@@ -22,6 +22,7 @@
     import { CREATURE_IDS } from "../js/core/creatures.js";
     import { resamplePolyline, evaluateStrokeTrace, toPoints } from "../js/games/traceLogic.js";
     import { HIRAGANA_GLYPHS, KANJI_GLYPHS } from "../js/games/glyphData.js";
+    import { READ_STORIES, chunkToReadingText, selectReadDeck, evaluateReadChoice } from "../js/games/readHopLogic.js";
 
     const logs = [];
     let passed = 0;
@@ -96,6 +97,13 @@
       assert(evaluateStrokeTrace(tpl, fwd, { beatPhase: 0.05 }).grade === "perfect");
       assert(evaluateStrokeTrace(tpl, fwd.slice().reverse()).reason === "reverse");
       assert(HIRAGANA_GLYPHS.length >= 16 && KANJI_GLYPHS.length >= 20);
+    });
+
+    test("ReadHop stories, ruby reading, deck & quiz", () => {
+      assert(READ_STORIES.length === 24);
+      assert(chunkToReadingText([{ base: "山", ruby: "やま" }, { base: "の" }]) === "やまの");
+      assert(selectReadDeck(1, 4).every((s) => s.tier === 1));
+      assert(evaluateReadChoice(READ_STORIES[0].answer.id, READ_STORIES[0]).correct === true);
     });
 
     const out = document.getElementById("out");
