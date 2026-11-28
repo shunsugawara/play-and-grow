@@ -109,7 +109,7 @@ export class ReadHopGame {
     };
 
     this._layoutChunkRects(w, h);
-    this._syncLumiPosition(false);
+    this._syncLumiPosition(false, w);
   }
 
   _layoutChunkRects(w, h) {
@@ -162,7 +162,7 @@ export class ReadHopGame {
     });
   }
 
-  _stonePos(stepIdx, w = this.loop.width) {
+  _stonePos(stepIdx, w = this.loop ? this.loop.width : 360) {
     const count = this.currentStory ? this.currentStory.chunks.length : 4;
     const totalNodes = count + 1; // スタート + 各文節の足場
     const margin = 38;
@@ -172,8 +172,8 @@ export class ReadHopGame {
     return { x, y };
   }
 
-  _syncLumiPosition(animate = false) {
-    const pos = this._stonePos(this.chunkIndex);
+  _syncLumiPosition(animate = false, w = this.loop ? this.loop.width : 360) {
+    const pos = this._stonePos(this.chunkIndex, w);
     if (!animate) {
       this.lumi.x = pos.x;
       this.lumi.y = pos.y - 24;
@@ -631,16 +631,16 @@ export class ReadHopGame {
       ctx.stroke();
       ctx.shadowBlur = 0;
 
-      // テキスト＋ふりがな描画
-      const fontSize = compact ? Math.min(16, r.h * 0.42) : Math.min(24, Math.max(19, r.w / 6.2));
-      const rubySize = Math.max(9, Math.round(fontSize * 0.46));
-      const textColor = isCurrent ? "#ffffff" : (isDone ? "#e2e8f0" : "rgba(203, 213, 225, 0.55)");
+      // テキスト＋ふりがな描画（くっきり高コントラスト＆整数px指定）
+      const fontSize = Math.round(compact ? Math.min(16, r.h * 0.42) : Math.min(24, Math.max(19, r.w / 6.2)));
+      const rubySize = Math.max(10, Math.round(fontSize * 0.48));
+      const textColor = isCurrent ? "#ffffff" : (isDone ? "#f8fafc" : "#cbd5e1");
 
       this._drawRubyChunk(ctx, chunk, r.x + r.w / 2, r.y + r.h / 2 + (compact ? 4 : 6), {
         fontSize,
         rubySize,
         textColor,
-        rubyAlpha: isCurrent || isDone ? this.params.rubyOpacity : 0.45
+        rubyAlpha: isCurrent || isDone ? this.params.rubyOpacity : 0.72
       });
 
       // 読み終わった文節の星マーク
@@ -662,8 +662,10 @@ export class ReadHopGame {
   }
 
   _drawRubyChunk(ctx, segments, centerX, baseY, { fontSize, rubySize, textColor, rubyAlpha }) {
+    const mainFont = `bold ${fontSize}px "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", sans-serif`;
+    const rubyFont = `bold ${rubySize}px "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", sans-serif`;
     ctx.save();
-    ctx.font = `900 ${fontSize}px ui-rounded, "Hiragino Maru Gothic ProN", system-ui, sans-serif`;
+    ctx.font = mainFont;
     const widths = segments.map((seg) => ctx.measureText(seg.base).width);
     const totalW = widths.reduce((a, b) => a + b, 0);
     let curX = centerX - totalW / 2;
@@ -673,14 +675,14 @@ export class ReadHopGame {
       const seg = segments[i];
       const sw = widths[i];
 
-      ctx.font = `900 ${fontSize}px ui-rounded, "Hiragino Maru Gothic ProN", system-ui, sans-serif`;
+      ctx.font = mainFont;
       ctx.fillStyle = textColor;
       ctx.textAlign = "left";
       ctx.fillText(seg.base, curX, baseY);
 
       if (seg.ruby) {
         ctx.save();
-        ctx.font = `800 ${rubySize}px ui-rounded, "Hiragino Maru Gothic ProN", system-ui, sans-serif`;
+        ctx.font = rubyFont;
         ctx.fillStyle = "#7dd3fc";
         ctx.globalAlpha = rubyAlpha;
         ctx.textAlign = "center";
@@ -727,7 +729,7 @@ export class ReadHopGame {
     ctx.stroke();
 
     ctx.fillStyle = "#ffffff";
-    ctx.font = "900 22px ui-rounded, system-ui, sans-serif";
+    ctx.font = 'bold 21px "Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText("🐾 よんだよ！ ▶", rb.x + rb.w / 2, rb.y + rb.h / 2 + bounce + 1);
@@ -741,7 +743,7 @@ export class ReadHopGame {
     // 短い読解プロンプト
     ctx.save();
     ctx.fillStyle = "#fde047";
-    ctx.font = "900 18px ui-rounded, system-ui, sans-serif";
+    ctx.font = 'bold 17px "Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText("✨ おはなしに あうのは どれかな？ ✨", w / 2, promptY);
@@ -776,7 +778,7 @@ export class ReadHopGame {
 
       // ひらがなラベル
       ctx.fillStyle = "#ffffff";
-      ctx.font = `900 ${Math.max(12, Math.round(b.radius * 0.26))}px ui-rounded, system-ui, sans-serif`;
+      ctx.font = `bold ${Math.max(12, Math.round(b.radius * 0.26))}px "Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif`;
       ctx.fillText(b.label, 0, b.radius * 0.52);
 
       // きらめきハイライト

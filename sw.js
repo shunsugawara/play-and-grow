@@ -2,7 +2,7 @@
  * LumiHop オフライン対応 Service Worker（Network-First + Cache Fallback）
  * オンライン時は最新デザイン・修正を即反映し、オフライン時はキャッシュから100%起動する。
  */
-const CACHE_NAME = "lumihop-cache-v5";
+const CACHE_NAME = "lumihop-cache-v6";
 
 const PRECACHE_URLS = [
   "./",
