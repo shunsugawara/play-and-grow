@@ -1,11 +1,24 @@
 :root {
-  /* 明るくポップなホーム用パレット（絵本・おもちゃ箱の世界観） */
-  --home-sky-top: #e8f5ff;
-  --home-sky-mid: #f7f0ff;
+  /* 明るくポップなホーム用パレット（既定：ひる／絵本・おもちゃ箱の世界観） */
+  --home-sky-top: #dff2ff;
+  --home-sky-mid: #f3f0ff;
   --home-sky-bottom: #fff8e6;
   --home-surface: #ffffff;
   --home-ink: #242942;
   --home-muted: #5c6685;
+  --home-ink-on-sky: #242942;
+  --home-ink-shadow-on-sky: 0 1px 0 rgba(255, 255, 255, 0.75);
+
+  /* 空ライブ演出トークン */
+  --sky-cloud-bg: rgba(255, 255, 255, 0.92);
+  --sky-star-opacity: 0.14;
+  --sky-star-color: #ffffff;
+  --sky-celestial-bg: radial-gradient(circle at 35% 35%, #ffffff 0%, #fef08a 58%, #facc15 100%);
+  --sky-celestial-glow: rgba(250, 204, 21, 0.5);
+  --sky-bubble-1: #bae6fd;
+  --sky-bubble-2: #fbcfe8;
+  --sky-bubble-3: #fef08a;
+  --sky-bubble-opacity: 0.42;
 
   /* ゲーム中の深宇宙パレット（高コントラスト） */
   --bg-deep: #090d24;
@@ -15,7 +28,7 @@
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
 
-  /* アクセントカラー */
+  /* アクセントカラー（後方互換用既存トークン） */
   --accent-cyan: #0ea5e9;
   --accent-gold: #f59e0b;
   --accent-yellow: #fde047;
@@ -24,14 +37,113 @@
   --accent-violet: #8b5cf6;
   --accent-coral: #f43f5e;
 
+  /* ===== CUD（カラーユニバーサルデザイン）セマンティックトークン =====
+   * 設計基準: P型/D型で混同しやすい赤(#f43f5e)・緑(#10b981)・橙(#f59e0b)への単独依存を避け、
+   * 色覚特性に関わらず識別できるよう「形状・線種・パターン・アイコンバッジ」との二重符号化を併用する。
+   */
+  --cud-sky: #38bdf8;
+  --cud-blue: #0284c7;
+  --cud-orange: #fb923c;
+  --cud-yellow: #fde047;
+  --cud-magenta: #f472b6;
+  --cud-ink-dark: #0f172a;
+  --cud-border-focus: #0f172a;
+  --cud-surface-current: #fef9c3;
+  --cud-surface-done: #e0f2fe;
+  --cud-ink-done: #075985;
+
   /* タッチ最小サイズ保証（48px基準） */
   --touch-min: 48px;
   --radius-xl: 26px;
   --radius-lg: 20px;
   --radius-pill: 999px;
 
+  /* おもちゃ箱 統一タクタイル立体深度・緩急モーション・ツヤ感トークン */
+  --btn-depth-sm: 3px;
+  --btn-depth-md: 4px;
+  --btn-depth-lg: 6px;
+  --btn-depth: var(--btn-depth-md);
+  --btn-lip: #cbd5e1;
+  --dur-press: 85ms;
+  --dur-release: 220ms;
+  --ease-press: cubic-bezier(0.2, 0.8, 0.4, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+  --surface-top-gloss: inset 0 2px 0 rgba(255, 255, 255, 0.82);
+
   --shadow-card: 0 10px 24px rgba(36, 41, 66, 0.08);
   --font-ui: ui-rounded, "Hiragino Maru Gothic ProN", "Yu Gothic", system-ui, -apple-system, sans-serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+/* ===== 4時間帯ダイナミック・スカイパレット ===== */
+:root[data-time-of-day="morning"] {
+  --home-sky-top: #d8f3ff;
+  --home-sky-mid: #eef9ff;
+  --home-sky-bottom: #fff6df;
+  --home-ink-on-sky: #242942;
+  --home-ink-shadow-on-sky: 0 1px 0 rgba(255, 255, 255, 0.72);
+  --sky-cloud-bg: rgba(255, 255, 255, 0.88);
+  --sky-star-opacity: 0.22;
+  --sky-star-color: #fde68a;
+  --sky-celestial-bg: radial-gradient(circle at 35% 35%, #fffbeb 0%, #fde047 64%, #fbbf24 100%);
+  --sky-celestial-glow: rgba(253, 224, 71, 0.56);
+  --sky-bubble-1: #bae6fd;
+  --sky-bubble-2: #fde68a;
+  --sky-bubble-3: #fbcfe8;
+  --sky-bubble-opacity: 0.36;
+}
+
+:root[data-time-of-day="day"] {
+  --home-sky-top: #dff2ff;
+  --home-sky-mid: #f3f0ff;
+  --home-sky-bottom: #fff8e6;
+  --home-ink-on-sky: #242942;
+  --home-ink-shadow-on-sky: 0 1px 0 rgba(255, 255, 255, 0.75);
+  --sky-cloud-bg: rgba(255, 255, 255, 0.92);
+  --sky-star-opacity: 0.14;
+  --sky-star-color: #ffffff;
+  --sky-celestial-bg: radial-gradient(circle at 35% 35%, #ffffff 0%, #fef08a 58%, #facc15 100%);
+  --sky-celestial-glow: rgba(250, 204, 21, 0.5);
+  --sky-bubble-1: #bae6fd;
+  --sky-bubble-2: #fbcfe8;
+  --sky-bubble-3: #fef08a;
+  --sky-bubble-opacity: 0.42;
+}
+
+:root[data-time-of-day="evening"] {
+  --home-sky-top: #a5b4fc;
+  --home-sky-mid: #fbcfe8;
+  --home-sky-bottom: #fde68a;
+  --home-ink-on-sky: #242942;
+  --home-ink-shadow-on-sky: 0 1px 2px rgba(255, 255, 255, 0.68);
+  --sky-cloud-bg: rgba(255, 241, 242, 0.86);
+  --sky-star-opacity: 0.78;
+  --sky-star-color: #fffbeb;
+  --sky-celestial-bg: radial-gradient(circle at 35% 35%, #fef08a 0%, #fb923c 66%, #f43f5e 100%);
+  --sky-celestial-glow: rgba(251, 146, 60, 0.58);
+  --sky-bubble-1: #c4b5fd;
+  --sky-bubble-2: #f9a8d4;
+  --sky-bubble-3: #fde047;
+  --sky-bubble-opacity: 0.34;
+}
+
+:root[data-time-of-day="night"] {
+  --home-sky-top: #1e2a5e;
+  --home-sky-mid: #312e81;
+  --home-sky-bottom: #4c3f91;
+  --home-ink-on-sky: #f8fafc;
+  --home-ink-shadow-on-sky: 0 2px 8px rgba(15, 23, 42, 0.6);
+  --sky-cloud-bg: rgba(199, 210, 254, 0.24);
+  --sky-star-opacity: 1;
+  --sky-star-color: #fef08a;
+  --sky-celestial-bg: radial-gradient(circle at 40% 40%, #fffbeb 0%, #fde68a 70%, #fcd34d 100%);
+  --sky-celestial-glow: rgba(253, 230, 138, 0.46);
+  --sky-bubble-1: #4338ca;
+  --sky-bubble-2: #6d28d9;
+  --sky-bubble-3: #3b82f6;
+  --sky-bubble-opacity: 0.22;
 }

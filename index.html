@@ -3,15 +3,22 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#e8f5ff">
+  <meta name="theme-color" content="#dff2ff">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="LumiHop">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>LumiHop 〜あそんで のびる！〜</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
-  <link rel="apple-touch-icon" href="./assets/icon.svg">
-  <link rel="stylesheet" href="./css/tokens.css?v=9">
-  <link rel="stylesheet" href="./css/style.css?v=9">
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-180.png">
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/style.css">
+  <link rel="modulepreload" href="./js/main.js">
+  <link rel="modulepreload" href="./js/core/storage.js">
+  <link rel="modulepreload" href="./js/audio/synth.js">
+  <link rel="modulepreload" href="./js/ui/homeView.js">
 </head>
 <body>
   <div class="home-bg-decor" aria-hidden="true">
@@ -51,13 +58,29 @@
               <h1 class="hero-heading">きょうは なにで あそぶ？</h1>
               <div class="hero-sub-badges">
                 <span class="hero-stat-pill">⭐ <span id="home-total-stars">0</span></span>
-                <span class="hero-stat-pill creatures">✨ <span id="home-creature-count">0/18</span></span>
+                <span class="hero-stat-pill creatures">✨ <span id="home-creature-count">0/24</span></span>
+                <span id="home-mascot-bond-pill" class="hero-stat-pill mascot-bond">✨ ぴかぼし</span>
+                <button id="home-badge-pill" class="hero-stat-pill home-badge-pill" type="button" aria-label="きらきらバッジ">🏅 0/8</button>
               </div>
             </div>
           </div>
 
           <div id="profile-bar" class="profile-bar" role="group" aria-label="プロファイル切替"></div>
         </div>
+
+        <!-- きょうの 3つの ぼうけん（超コンパクト1行バー） -->
+        <section id="daily-mission-bar" class="daily-mission-bar" aria-label="きょうの 3つの ぼうけん">
+          <div class="daily-mission-head">
+            <span class="daily-mission-title">きょうの ぼうけん</span>
+            <span id="daily-mission-progress" class="daily-mission-progress">0/3</span>
+          </div>
+          <div id="daily-mission-slots" class="daily-mission-slots" role="group" aria-label="3つの ぼうけん"></div>
+          <div id="daily-streak-pill" class="daily-streak-pill" aria-label="れんぞく にっすう">
+            <span class="streak-flame" aria-hidden="true">🔥</span>
+            <span id="daily-streak-count" class="streak-count">0</span>
+            <span id="daily-streak-crown" class="streak-crown" hidden aria-hidden="true">👑</span>
+          </div>
+        </section>
 
         <!-- たまご＆ルミーズ図鑑カード -->
         <button id="btn-open-collection" class="egg-banner" type="button" aria-label="ルミーズ図鑑をひらく">
@@ -70,7 +93,19 @@
             <div id="home-egg-dots" class="egg-dots"></div>
           </div>
           <span class="egg-go-pill">みる ▶</span>
+          <span id="home-collection-new-dot" class="home-collection-new-dot" hidden aria-hidden="true">NEW</span>
         </button>
+
+        <!-- おやすみ時間到達時のソフトガードバナー（通常時はhidden） -->
+        <section id="home-rest-banner" class="home-rest-banner" aria-label="おやすみタイムのお知らせ" hidden>
+          <div class="home-rest-banner-copy">
+            <span class="home-rest-banner-title">🌙 きょうの おあそびは ここまで！</span>
+            <span class="home-rest-banner-sub">めを やすめようね（ずかんは みられるよ）</span>
+          </div>
+          <button id="btn-home-rest-open" class="home-rest-open-btn" type="button">
+            🌙 おやすみ
+          </button>
+        </section>
 
         <!-- 年齢適応ミニゲームグリッド（おすすめ1枚＋2列コンパクト） -->
         <div id="game-cards" class="game-cards"></div>
@@ -101,10 +136,31 @@
           ◀
         </button>
         <h2 class="collection-title">📖 るみーず ずかん</h2>
-        <div id="collection-count-badge" class="collection-badge">✨ 0 / 18</div>
+        <div id="collection-count-badge" class="collection-badge">✨ 0 / 24</div>
       </div>
-      <p id="collection-hint-banner" class="collection-hint-banner">タップで なまえと とくちょうが みえるよ！</p>
+      <p id="collection-hint-banner" class="collection-hint-banner">タップすると なまえと キラキラで よろこぶよ！</p>
+      <section id="collection-badges-section" class="collection-badges-section" aria-label="きらきらバッジ">
+        <div class="collection-badges-head">
+          <h3 class="collection-badges-title">🏅 きらきらバッジ</h3>
+          <span id="collection-badges-count" class="collection-badges-count">0 / 8</span>
+        </div>
+        <div id="collection-badges-grid" class="collection-badges-grid"></div>
+      </section>
       <div id="collection-grid" class="collection-grid"></div>
+      <div id="collection-action-bar" class="collection-action-bar" hidden>
+        <div class="collection-action-info">
+          <span id="collection-action-name" class="collection-action-name">ぴょんるみ</span>
+          <button id="btn-collection-action-close" class="collection-action-close" type="button" aria-label="せんたくをとじる">✕</button>
+        </div>
+        <div class="collection-action-btns">
+          <button id="btn-collection-favorite" class="collection-bar-btn is-fav" type="button">
+            🌟 ホームの あいぼうにする
+          </button>
+          <button id="btn-collection-detail" class="collection-bar-btn is-detail" type="button">
+            📖 くわしくみる
+          </button>
+        </div>
+      </div>
     </section>
   </div>
 
@@ -115,9 +171,19 @@
       <button id="creature-modal-art" class="creature-modal-art" type="button" aria-label="ルミをタッチ"></button>
       <h3 id="creature-modal-name" class="creature-modal-name">ぴょんルミ</h3>
       <p id="creature-modal-desc" class="creature-modal-desc"></p>
+      <div id="creature-bond-meter" class="creature-bond-meter" data-bond-level="0">
+        <div class="creature-bond-head">
+          <span id="creature-bond-hearts" class="creature-bond-hearts" aria-label="なかよしハート">🤍🤍🤍</span>
+          <span id="creature-bond-level-pill" class="creature-bond-level-pill">なかよし Lv.0</span>
+        </div>
+        <div class="creature-bond-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="creature-bond-bar" class="creature-bond-bar" style="width:0%"></div>
+        </div>
+        <p id="creature-bond-hint" class="creature-bond-hint">👆 ゆびで なでなで してみよう！</p>
+      </div>
       <div class="creature-modal-actions">
         <button id="btn-creature-favorite" class="creature-fav-btn" type="button">
-          💛 ホームの あいぼうにする
+          🌟 ホームの あいぼうにする
         </button>
       </div>
     </div>
@@ -125,7 +191,7 @@
 
   <!-- リザルト＆たまご孵化オーバーレイ -->
   <div id="overlay-result" class="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="result-message" hidden>
-    <div class="result-panel">
+    <div id="result-panel" class="result-panel">
       <div id="result-stars-row" class="result-stars-row" aria-label="かくとくスター">
         <span class="result-star">⭐</span>
         <span class="result-star">⭐</span>
@@ -133,20 +199,51 @@
       </div>
 
       <p id="result-message" class="result-message">すごーい！</p>
+      <div id="result-daily-badge" class="result-daily-badge" hidden></div>
+      <div id="result-badge-toast" class="result-badge-toast" hidden aria-live="polite"></div>
+
+      <!-- たまご満タン時の3タップ孵化ステージ -->
+      <div id="hatch-stage" class="hatch-stage" data-hatch-step="0" hidden>
+        <div class="hatch-stage-top">
+          <p id="hatch-prompt" class="hatch-prompt">🥚 たまごを 3かい タップして わろう！</p>
+          <div class="hatch-meter-row">
+            <div id="hatch-step-dots" class="hatch-step-dots" aria-hidden="true">
+              <span class="hatch-step-dot"></span>
+              <span class="hatch-step-dot"></span>
+              <span class="hatch-step-dot"></span>
+            </div>
+            <span id="hatch-count-badge" class="hatch-count-badge">あと 3かい！</span>
+          </div>
+        </div>
+
+        <button id="btn-hatch-egg" class="hatch-egg-btn" type="button" aria-label="たまごを 3かい タップして わろう">
+          <span class="hatch-aura" aria-hidden="true"></span>
+          <span class="hatch-sunburst" aria-hidden="true"></span>
+          <span id="hatch-egg-visual" class="hatch-egg-visual" aria-hidden="true"></span>
+          <span id="hatch-onomatopoeia" class="hatch-onomatopoeia" aria-live="polite" hidden></span>
+          <span id="hatch-hand-hint" class="hatch-hand-hint" aria-hidden="true">👆</span>
+          <span id="hatch-burst-layer" class="hatch-burst-layer" aria-hidden="true"></span>
+        </button>
+      </div>
 
       <div id="hatch-box" class="hatch-box" hidden>
         <div id="hatch-badge" class="hatch-badge">🎉 あたらしい なかま！</div>
         <div id="hatch-creature-wrap" class="hatch-creature-wrap"></div>
         <div id="hatch-creature-name" class="hatch-creature-name"></div>
         <div id="hatch-creature-desc" class="hatch-creature-desc"></div>
+        <div id="hatch-bond-badge" class="hatch-bond-badge" hidden></div>
       </div>
 
       <div id="result-egg-progress" class="result-egg-progress">
-        <div id="result-egg-icon" class="result-egg-icon" aria-hidden="true"></div>
+        <button id="result-egg-icon" class="result-egg-icon" type="button" aria-label="たまごをコンコンたたく"></button>
         <div class="result-egg-meta">
           <div id="result-egg-dots" class="egg-dots"></div>
           <span id="result-egg-remaining" class="result-egg-remaining"></span>
         </div>
+      </div>
+
+      <div id="result-rest-note" class="result-rest-note" hidden>
+        🌙 きょうの じかんだよ！ たしかめたら ルミと おやすみしよう
       </div>
 
       <div class="result-btn-row">
@@ -162,7 +259,82 @@
           <span class="btn-emoji" aria-hidden="true">▶</span>
           <span class="btn-label">もういちど</span>
         </button>
+        <button id="btn-result-rest" class="big-icon-btn rest-cta" type="button" aria-label="おやすみタイムへ" hidden>
+          <span class="btn-emoji" aria-hidden="true">🌙</span>
+          <span class="btn-label">おやすみ</span>
+        </button>
       </div>
+    </div>
+  </div>
+
+  <!-- おやすみ・休憩促しオーバーレイ（子どもが泣かずにルミを寝かしつけて終わる画面） -->
+  <div id="overlay-rest" class="overlay-backdrop rest-overlay" role="dialog" aria-modal="true" aria-labelledby="rest-heading" hidden>
+    <div id="rest-panel" class="rest-panel">
+      <div class="rest-sky-stars" aria-hidden="true">
+        <span class="rest-star s1">✦</span>
+        <span class="rest-star s2">★</span>
+        <span class="rest-star s3">✦</span>
+        <span class="rest-star s4">🌙</span>
+      </div>
+
+      <button id="btn-rest-parent-hold" class="round-tool-btn rest-parent-hold-btn" type="button" aria-label="おとな用（長押しで延長・設定）" title="1.4秒長押しでおとな用メニュー">
+        <svg class="parent-hold-svg" viewBox="0 0 52 52" aria-hidden="true">
+          <circle id="rest-parent-hold-ring" class="parent-hold-ring" cx="26" cy="26" r="23"/>
+        </svg>
+        <span aria-hidden="true">🔒</span>
+      </button>
+
+      <div id="rest-bubble" class="rest-bubble" aria-live="polite">ふわぁ… 💤</div>
+
+      <button id="btn-rest-lumi" class="rest-lumi-btn" type="button" aria-label="ルミを タップして ねかしつける">
+        <svg viewBox="0 0 160 140" class="rest-lumi-svg" aria-hidden="true">
+          <defs>
+            <radialGradient id="restLumiGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#fef08a" stop-opacity="0.45"/>
+              <stop offset="100%" stop-color="#fef08a" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="restLumiBody" cx="42%" cy="35%" r="65%">
+              <stop offset="0%" stop-color="#fffbeb"/>
+              <stop offset="55%" stop-color="#fde047"/>
+              <stop offset="100%" stop-color="#f59e0b"/>
+            </radialGradient>
+          </defs>
+          <!-- 柔らかい光輪 -->
+          <circle cx="80" cy="76" r="62" fill="url(#restLumiGlow)"/>
+          <!-- ナイトキャップ -->
+          <path d="M52 44 C56 20 88 16 106 34 C94 34 84 40 80 46 Z" fill="#6366f1" stroke="#c7d2fe" stroke-width="2.5" stroke-linejoin="round"/>
+          <circle cx="108" cy="35" r="7" fill="#fef08a"/>
+          <path d="M48 48 Q80 38 108 48" fill="none" stroke="#e0e7ff" stroke-width="7" stroke-linecap="round"/>
+          <!-- 本体 -->
+          <circle cx="80" cy="80" r="38" fill="url(#restLumiBody)" stroke="#fef3c7" stroke-width="2.5"/>
+          <!-- ほっぺ -->
+          <ellipse cx="56" cy="86" rx="7" ry="4.2" fill="#fb7185" opacity="0.48"/>
+          <ellipse cx="104" cy="86" rx="7" ry="4.2" fill="#fb7185" opacity="0.48"/>
+          <!-- まぶた（あくび時は開閉、寝かしつけ後は閉じたまま） -->
+          <g class="rest-lumi-eyes">
+            <path class="rest-eye-lid rest-eye-left" d="M58 74 Q64 79 70 74" fill="none" stroke="#1e293b" stroke-width="3.6" stroke-linecap="round"/>
+            <path class="rest-eye-lid rest-eye-right" d="M90 74 Q96 79 102 74" fill="none" stroke="#1e293b" stroke-width="3.6" stroke-linecap="round"/>
+          </g>
+          <!-- あくび口（アニメで大きく開く→寝かしつけ後は穏やかな寝息） -->
+          <ellipse class="rest-yawn-mouth" cx="80" cy="94" rx="10" ry="11" fill="#fb7185" stroke="#1e293b" stroke-width="2.6"/>
+          <path class="rest-sleep-mouth" d="M75 94 Q80 98 85 94" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>
+          <!-- 前手（口元に添える・おやすみポーズ） -->
+          <ellipse cx="56" cy="102" rx="10" ry="7" transform="rotate(-18 56 102)" fill="#fde047" stroke="#f59e0b" stroke-width="2"/>
+          <ellipse cx="104" cy="102" rx="10" ry="7" transform="rotate(18 104 102)" fill="#fde047" stroke="#f59e0b" stroke-width="2"/>
+          <!-- 浮遊 Zzz -->
+          <text class="rest-zzz z1" x="116" y="48" font-size="16" font-weight="900" fill="#fde68a">Z</text>
+          <text class="rest-zzz z2" x="128" y="34" font-size="13" font-weight="900" fill="#bae6fd">z</text>
+          <text class="rest-zzz z3" x="137" y="23" font-size="11" font-weight="900" fill="#c7d2fe">z</text>
+        </svg>
+        <span id="rest-lumi-hint" class="rest-lumi-hint">👆 ルミを タップして ねかしつけよう</span>
+      </button>
+
+      <h2 id="rest-heading" class="rest-heading">🌙 きょうは たくさん がんばったね！ めを やすめよう</h2>
+      <p id="rest-summary" class="rest-summary">きょうは ★0こ あつめたよ！</p>
+
+      <button id="btn-rest-home" class="rest-finish-btn" type="button">
+        🌙 また あしたね（おしまい）
+      </button>
     </div>
   </div>
 
@@ -173,6 +345,61 @@
         <h2 id="parent-title">保護者ダッシュボード（<span id="parent-profile-label">🐣 5さい</span>）</h2>
         <button id="btn-parent-close" class="round-tool-btn" type="button" aria-label="とじる">✕</button>
       </div>
+
+      <section id="parent-playtime-card" class="parent-playtime-card" aria-label="プレイ時間めやす設定">
+        <div class="parent-playtime-head">
+          <span class="parent-playtime-title">⏱ プレイ時間めやす（端末共通）</span>
+          <span id="parent-playtime-status" class="parent-playtime-status">OFF（制限なし）</span>
+        </div>
+        <div id="parent-limit-group" class="parent-limit-group" role="radiogroup" aria-label="1日のプレイ時間めやす">
+          <button type="button" class="parent-limit-btn is-selected" data-limit="0" role="radio" aria-checked="true">OFF</button>
+          <button type="button" class="parent-limit-btn" data-limit="10" role="radio" aria-checked="false">10分</button>
+          <button type="button" class="parent-limit-btn" data-limit="15" role="radio" aria-checked="false">15分</button>
+        </div>
+        <div class="parent-playtime-meter-row">
+          <div class="parent-playtime-track" aria-hidden="true">
+            <div id="parent-playtime-bar" class="parent-playtime-bar" style="width:0%"></div>
+          </div>
+          <div class="parent-playtime-actions">
+            <button id="btn-playtime-extend" class="parent-playtime-action-btn" type="button">+5分延長</button>
+            <button id="btn-playtime-reset" class="parent-playtime-action-btn is-reset" type="button">きょうの記録をリセット</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="parent-coaching-card" class="parent-coaching-card" data-tone="unplayed" aria-label="きょうの褒めポイントとおすすめ">
+        <div class="parent-coaching-head">
+          <span class="parent-coaching-title">💡 きょうの褒めポイント＆おすすめ</span>
+          <span id="parent-coaching-badge" class="parent-coaching-badge">これからスタート</span>
+        </div>
+        <div class="parent-coaching-lines">
+          <p id="parent-coaching-praise" class="parent-coaching-line is-praise"></p>
+          <p id="parent-coaching-advice" class="parent-coaching-line is-advice"></p>
+        </div>
+      </section>
+
+      <section id="parent-weekly-card" class="weekly-calendar-card" aria-label="直近7日間の学習スタンプカレンダー">
+        <div class="weekly-calendar-head">
+          <span class="weekly-calendar-title">📅 直近7日間の学習スタンプ</span>
+          <span id="parent-weekly-meta" class="weekly-calendar-meta">今週 0/7日 ・ 連続 0日</span>
+        </div>
+        <div id="parent-weekly-grid" class="weekly-calendar-grid" role="list" aria-label="7日間の学習記録"></div>
+      </section>
+
+      <section class="radar-card" aria-label="5大能力バランス">
+        <div class="radar-header">
+          <div class="radar-title">5大能力バランス（0〜100）</div>
+          <div class="radar-legend" aria-hidden="true">
+            <span class="radar-legend-item"><span class="radar-dot-real"></span>実力</span>
+            <span class="radar-legend-item"><span class="radar-dash-base"></span>年齢めやす</span>
+          </div>
+        </div>
+        <div class="radar-canvas-wrap">
+          <canvas id="parent-radar" role="img" aria-label="5大能力レーダーチャート"></canvas>
+        </div>
+        <div id="parent-radar-pills" class="radar-pills" role="tablist" aria-label="能力軸の選択"></div>
+        <div id="parent-radar-insight" class="radar-insight" aria-live="polite"></div>
+      </section>
 
       <div class="domain-grid">
         <div class="domain-box">
@@ -192,7 +419,11 @@
       </div>
 
       <div class="chart-card">
-        <div class="chart-title">動的難易度（DDAスキル 0〜10）推移グラフ</div>
+        <div class="chart-header">
+          <div class="chart-title">動的難易度（DDAスキル 0〜10）推移グラフ</div>
+          <div id="parent-chart-note" class="chart-note"></div>
+        </div>
+        <div id="parent-chart-legend" class="chart-legend" aria-label="ゲームの色の凡例"></div>
         <canvas id="parent-chart"></canvas>
       </div>
 
@@ -207,6 +438,6 @@
 
   <div id="sound-toast" class="sound-toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="./js/main.js?v=9"></script>
+  <script type="module" src="./js/main.js"></script>
 </body>
 </html>

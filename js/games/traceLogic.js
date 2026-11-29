@@ -10,6 +10,15 @@ export function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
+function pointToSegmentDist(p, a, b) {
+  const vx = b.x - a.x;
+  const vy = b.y - a.y;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq <= 1e-12) return dist(p, a);
+  const t = clamp01(((p.x - a.x) * vx + (p.y - a.y) * vy) / lenSq);
+  return Math.hypot(p.x - (a.x + vx * t), p.y - (a.y + vy * t));
+}
+
 function clamp01(v) {
   return Math.min(1, Math.max(0, v));
 }
@@ -214,12 +223,23 @@ export function resamplePolyline(points, count = TRACE_SAMPLE_COUNT) {
 export function advanceTraceProgress(resampledTemplate, userPoint, currentIndex, tolerance = 0.16) {
   const n = resampledTemplate.length;
   if (n === 0) return 0;
-  // ループ画（す・あ・の・お・ぬ・ね・は・ほ・ま・む・る等）の自己交差でショートカットしないよう最大前進幅を抑制
+  // ループ画（す・あ・の・お・ぬ・ね・は・ほ・ま・む・る等）の自己交差・折り返しでショートカットしないよう最大前進幅と中間点通過を検査
   const maxJump = Math.max(2, Math.min(4, Math.ceil(n * 0.16)));
   const limit = Math.min(n - 1, currentIndex + maxJump);
+  const bridgeTol = tolerance * 1.25;
 
   let best = currentIndex;
   for (let i = currentIndex; i <= limit; i++) {
+    if (i > currentIndex + 1) {
+      let bridged = true;
+      for (let j = currentIndex + 1; j < i; j++) {
+        if (dist(resampledTemplate[j], userPoint) > bridgeTol) {
+          bridged = false;
+          break;
+        }
+      }
+      if (!bridged) break;
+    }
     if (dist(resampledTemplate[i], userPoint) <= tolerance) {
       best = i;
     }
@@ -267,6 +287,36 @@ export function isAccidentalTouch(userPoints, templateLength = null) {
   return polylineLength(userPoints) < minLen && userPoints.length < 4;
 }
 
+function isReverseStrokeAttempt(startPt, endPt, userStart, userEnd, tolerance, requireEndProgress = false) {
+  const dStartToStart = dist(userStart, startPt);
+  const dStartToEnd = dist(userStart, endPt);
+  const dEndToStart = dist(userEnd, startPt);
+  const dEndToEnd = dist(userEnd, endPt);
+  const tplDx = endPt.x - startPt.x;
+  const tplDy = endPt.y - startPt.y;
+  const strokeSpan = Math.hypot(tplDx, tplDy);
+  const uDx = userEnd.x - userStart.x;
+  const uDy = userEnd.y - userStart.y;
+  const uSpan = Math.hypot(uDx, uDy);
+  const cosDir = strokeSpan > 1e-6 && uSpan > 1e-6 ? (uDx * tplDx + uDy * tplDy) / (uSpan * strokeSpan) : 0;
+
+  const legacyReverse =
+    strokeSpan > 0.15 &&
+    dStartToEnd < tolerance * 1.1 &&
+    dStartToStart > tolerance * 1.2 &&
+    (requireEndProgress ? dEndToStart < tolerance * 1.25 : dEndToStart < dStartToStart - 0.015);
+
+  const directionalReverse =
+    strokeSpan >= 0.10 &&
+    uSpan > 1e-6 &&
+    dStartToEnd < tolerance * 1.1 &&
+    cosDir < -0.45 &&
+    dStartToEnd < dStartToStart - 0.02 &&
+    (!requireEndProgress || dEndToStart < dEndToEnd - 0.02);
+
+  return legacyReverse || directionalReverse;
+}
+
 /**
  * 描き始め初期段階（pointermove中）での明らかな逆向き・始点外れを検知する。
  * @returns {{ reason: "reverse" | "wrong_start" } | null}
@@ -281,22 +331,13 @@ export function detectEarlyTraceMistake(tpl, userPoints, tolerance = 0.16) {
   const userStart = userPoints[0];
   const userLatest = userPoints[userPoints.length - 1];
 
-  const dStartToStart = dist(userStart, startPt);
-  const dStartToEnd = dist(userStart, endPt);
-  const strokeSpan = dist(startPt, endPt);
-
-  // 逆向き検出（終点側から始点方向へ逆走し始めた場合）
-  if (
-    strokeSpan > 0.15 &&
-    dStartToEnd < tolerance * 1.1 &&
-    dStartToStart > tolerance * 1.2 &&
-    dist(userLatest, startPt) < dStartToStart - 0.015
-  ) {
+  // 逆向き検出（終点側から始点方向へ逆走し始めた場合・短画は方向ベクトルで検知）
+  if (isReverseStrokeAttempt(startPt, endPt, userStart, userLatest, tolerance, false)) {
     return { reason: "reverse" };
   }
 
   // 始点から大きく離れた位置から描き始めた場合
-  if (dStartToStart > tolerance * 1.35) {
+  if (dist(userStart, startPt) > tolerance * 1.35) {
     return { reason: "wrong_start" };
   }
 
@@ -329,18 +370,13 @@ export function evaluateStrokeTrace(templatePoints, userPoints, options = {}) {
   const userStart = userPoints[0];
   const userEnd = userPoints[userPoints.length - 1];
 
-  // 逆向き検出（始点より終点にずっと近い場所から描き始めた場合）
-  const dStartToStart = dist(userStart, startPt);
-  const dStartToEnd = dist(userStart, endPt);
-  const dEndToStart = dist(userEnd, startPt);
-  const strokeSpan = dist(startPt, endPt);
-
-  if (strokeSpan > 0.15 && dStartToEnd < tolerance * 1.1 && dEndToStart < tolerance * 1.25 && dStartToStart > tolerance * 1.2) {
+  // 逆向き検出（始点より終点に近い場所から逆方向へ描いた場合・短画は方向ベクトルで検知）
+  if (isReverseStrokeAttempt(startPt, endPt, userStart, userEnd, tolerance, true)) {
     return { hit: false, grade: "miss", reason: "reverse", harmless: false, progress: 0, accuracy: 0, offRatio: 1 };
   }
 
   // 始点チェック
-  if (dStartToStart > tolerance * 1.35) {
+  if (dist(userStart, startPt) > tolerance * 1.35) {
     return { hit: false, grade: "miss", reason: "wrong_start", harmless: false, progress: 0, accuracy: 0, offRatio: 1 };
   }
 
@@ -364,12 +400,29 @@ export function evaluateStrokeTrace(templatePoints, userPoints, options = {}) {
     }
   }
 
+  // Template Recall（お手本の各経由点付近をユーザー軌跡線分が実際に通過したか）
+  const recallTol = tolerance * 1.05;
+  let recalledCount = 0;
+  for (const tp of tpl) {
+    let minSegD = Infinity;
+    for (let uIdx = 1; uIdx < userPoints.length; uIdx++) {
+      const d = pointToSegmentDist(tp, userPoints[uIdx - 1], userPoints[uIdx]);
+      if (d < minSegD) minSegD = d;
+    }
+    if (minSegD <= recallTol) {
+      recalledCount += 1;
+    }
+  }
+
   const coverage = prog / (tpl.length - 1);
+  const templateRecall = recalledCount / tpl.length;
+  const userLen = polylineLength(userPoints);
+  const tooShortForLongStroke = tplLen >= 0.90 && userLen < tplLen * 0.62;
   const offRatio = offTrackCount / userPoints.length;
   const avgDist = totalMinDist / userPoints.length;
   const accuracy = clamp01(1 - avgDist / (tolerance * 1.6));
 
-  if (coverage < 0.78 || offRatio > 0.42) {
+  if (coverage < 0.78 || offRatio > 0.42 || templateRecall < 0.78 || tooShortForLongStroke) {
     return { hit: false, grade: "miss", reason: "incomplete", harmless: false, progress: coverage, accuracy, offRatio };
   }
 
@@ -503,4 +556,161 @@ export function selectTraceDeck(source, options = {}) {
   // 中間スロット（未出題優先の並びから順に取得）
   const middle = remaining.slice(0, count - 2);
   return [firstChar, ...middle, bossChar];
+}
+
+/**
+ * 1画目〜最終画までの「光の筆」おてほん再生タイムラインを構築する。
+ * 各画の長さ（polylineLength）に比例した滑走時間＋入筆タメ＋終端筆遣い余韻＋画間ジャンプで構成する。
+ * @param {Array<Array<{x:number,y:number}>>} denseStrokes
+ * @param {Array<"stop"|"sweep"|"hook">} [endTypes]
+ * @returns {{ strokes: Array<object>, totalDuration: number }}
+ */
+export function buildStrokeDemoTimeline(denseStrokes, endTypes = []) {
+  if (!Array.isArray(denseStrokes) || denseStrokes.length === 0) {
+    return { strokes: [], totalDuration: 0 };
+  }
+
+  const total = denseStrokes.length;
+  const strokes = [];
+  let cursor = 0;
+
+  for (let i = 0; i < total; i++) {
+    const pts = Array.isArray(denseStrokes[i]) ? denseStrokes[i] : [];
+    const len = pts.length >= 2 ? polylineLength(pts) : 0;
+    const rawEndType = Array.isArray(endTypes) ? endTypes[i] : "stop";
+    const endType = rawEndType === "sweep" || rawEndType === "hook" ? rawEndType : "stop";
+
+    const isShort = len < 0.25;
+    const holdStartDur = isShort ? 0.14 : 0.20;
+    // 点画（len≈0.10..0.18）は短く機敏に、長曲線（len>1.5）は滑らかに見せる長さ比例滑走時間
+    const glideDur = Math.min(1.45, Math.max(0.24, 0.18 + len * 0.72));
+    const baseEndHold = endType === "hook" ? 0.24 : endType === "sweep" ? 0.20 : 0.22;
+    const endHoldDur = isShort ? Math.max(0.15, baseEndHold - 0.05) : baseEndHold;
+
+    let gapDur = 0;
+    if (i < total - 1) {
+      const nextPts = Array.isArray(denseStrokes[i + 1]) ? denseStrokes[i + 1] : [];
+      const jumpDist = pts.length > 0 && nextPts.length > 0
+        ? dist(pts[pts.length - 1], nextPts[0])
+        : 0.3;
+      gapDur = Math.min(0.30, Math.max(0.16, 0.16 + jumpDist * 0.14));
+    }
+
+    const strokeDur = holdStartDur + glideDur + endHoldDur + gapDur;
+    const startTime = cursor;
+    const endTime = startTime + strokeDur;
+    cursor = endTime;
+
+    strokes.push({
+      index: i,
+      length: len,
+      endType,
+      holdStartDur,
+      glideDur,
+      endHoldDur,
+      gapDur,
+      strokeDur,
+      startTime,
+      endTime
+    });
+  }
+
+  return {
+    strokes,
+    totalDuration: cursor
+  };
+}
+
+/**
+ * タイムライン上の指定時刻（秒）におけるおてほん再生状態を純粋サンプリングする。
+ * @param {{ strokes: Array<object>, totalDuration: number }} timeline
+ * @param {number} elapsedSec
+ */
+export function sampleStrokeDemoTimeline(timeline, elapsedSec) {
+  if (
+    !timeline ||
+    !Array.isArray(timeline.strokes) ||
+    timeline.strokes.length === 0 ||
+    timeline.totalDuration <= 0
+  ) {
+    return {
+      strokeIndex: 0,
+      u: 1,
+      phase: "done",
+      phaseProgress: 1,
+      done: true,
+      completedCount: 0,
+      totalStrokes: 0,
+      endType: "stop",
+      progressRatio: 1
+    };
+  }
+
+  const totalStrokes = timeline.strokes.length;
+  const t = Math.max(0, Number.isFinite(elapsedSec) ? elapsedSec : 0);
+
+  if (t >= timeline.totalDuration) {
+    const last = timeline.strokes[totalStrokes - 1];
+    return {
+      strokeIndex: totalStrokes - 1,
+      u: 1,
+      phase: "done",
+      phaseProgress: 1,
+      done: true,
+      completedCount: totalStrokes,
+      totalStrokes,
+      endType: last.endType,
+      progressRatio: 1
+    };
+  }
+
+  let seg = timeline.strokes[totalStrokes - 1];
+  for (let i = 0; i < totalStrokes; i++) {
+    if (t < timeline.strokes[i].endTime) {
+      seg = timeline.strokes[i];
+      break;
+    }
+  }
+
+  const localT = Math.max(0, t - seg.startTime);
+  const tAfterHoldStart = seg.holdStartDur;
+  const tAfterGlide = tAfterHoldStart + seg.glideDur;
+  const tAfterEndHold = tAfterGlide + seg.endHoldDur;
+
+  let phase;
+  let phaseProgress;
+  let u;
+
+  if (localT < tAfterHoldStart) {
+    phase = "holdStart";
+    phaseProgress = seg.holdStartDur > 0 ? clamp01(localT / seg.holdStartDur) : 1;
+    u = 0;
+  } else if (localT < tAfterGlide) {
+    phase = "glide";
+    const raw = seg.glideDur > 0 ? clamp01((localT - tAfterHoldStart) / seg.glideDur) : 1;
+    phaseProgress = raw;
+    // 入筆から滑らかに加速し終端へ向けて落ち着く ease-in-out
+    u = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2;
+  } else if (localT < tAfterEndHold) {
+    phase = "endHold";
+    phaseProgress = seg.endHoldDur > 0 ? clamp01((localT - tAfterGlide) / seg.endHoldDur) : 1;
+    u = 1;
+  } else {
+    phase = "gap";
+    phaseProgress = seg.gapDur > 0 ? clamp01((localT - tAfterEndHold) / seg.gapDur) : 1;
+    u = 1;
+  }
+
+  const completedCount = phase === "gap" ? seg.index + 1 : seg.index;
+  return {
+    strokeIndex: seg.index,
+    u,
+    phase,
+    phaseProgress,
+    done: false,
+    completedCount,
+    totalStrokes,
+    endType: seg.endType,
+    progressRatio: clamp01(t / timeline.totalDuration)
+  };
 }

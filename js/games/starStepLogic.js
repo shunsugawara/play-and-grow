@@ -6,11 +6,13 @@
 export const STARSTEP_TIMING = {
   watchLeadInBeats: 1,
   watchTailBeats: 1,
+  twistPreviewSec: 0.75,
   twistAnticipationSec: 0.30,
   twistRotateSec: 0.85,
   twistSettleSec: 0.30,
   twistTotalSec: 1.45,
   goTransitionSec: 0.45,
+  clearRoundSec: 1.05,
   idlePulseHintSec: 2.8,
   idleHandGuideSec: 4.5,
   consecutiveMissHandThreshold: 2,
@@ -320,6 +322,101 @@ export function getWatchStateAtBeat(beatClock, seqLength) {
     : -1;
   const finished = beatClock >= leadIn + seqLength - 1 + tail;
   return { cueIndex, finished };
+}
+
+/**
+ * Twist直前の「くるっと回るよ！」視覚プレビュー予兆（0.75s）の進行状態を純粋算出する。
+ * 0..0.65sで時計回りガイド弧をスイープし、終盤(0.45..1.0)でわずかに反時計回り -0.075 rad へ溜める。
+ */
+export function computeTwistPreviewState(elapsedSec) {
+  const totalSec = STARSTEP_TIMING.twistPreviewSec;
+  const t = Math.max(0, Number.isFinite(elapsedSec) ? elapsedSec : 0);
+  const progress = Math.min(1, t / totalSec);
+  const sweepProgress = Math.min(1, t / 0.65);
+
+  const pulse = 0.5 + 0.5 * Math.sin(t * Math.PI * 5);
+  const fadeIn = Math.min(1, progress / 0.25);
+  const ghostAlpha = (0.25 + 0.75 * fadeIn) * (0.45 + 0.55 * pulse);
+
+  let windupAngle = 0;
+  if (progress > 0.45) {
+    const w = (progress - 0.45) / 0.55;
+    const smooth = w * w * (3 - 2 * w);
+    windupAngle = -0.075 * smooth;
+  }
+
+  return {
+    progress,
+    sweepProgress,
+    ghostAlpha,
+    windupAngle,
+    finished: t >= totalSec
+  };
+}
+
+/**
+ * 星座セル群の正規化中心座標 { r, c } を算出する。
+ */
+export function computeConstellationCentroid(sequence) {
+  if (!Array.isArray(sequence) || sequence.length === 0) {
+    return { r: 0, c: 0 };
+  }
+  let sumR = 0;
+  let sumC = 0;
+  let count = 0;
+  for (const cell of sequence) {
+    if (cell && Number.isFinite(cell.r) && Number.isFinite(cell.c)) {
+      sumR += cell.r;
+      sumC += cell.c;
+      count += 1;
+    }
+  }
+  if (count === 0) return { r: 0, c: 0 };
+  return {
+    r: sumR / count,
+    c: sumC / count
+  };
+}
+
+/**
+ * 折れ線上の進捗 progress (0..1) に対応する補間座標 { x, y } を弧長ベースで算出する。
+ */
+export function samplePolylinePoint(points, progress) {
+  if (!Array.isArray(points) || points.length === 0) {
+    return { x: 0, y: 0 };
+  }
+  if (points.length === 1) {
+    return { x: points[0].x, y: points[0].y };
+  }
+
+  let totalLen = 0;
+  const segLens = [];
+  for (let i = 1; i < points.length; i++) {
+    const len = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    segLens.push(len);
+    totalLen += len;
+  }
+  if (totalLen <= 0.0001) {
+    return { x: points[0].x, y: points[0].y };
+  }
+
+  const p = ((progress % 1) + 1) % 1;
+  let targetDist = p * totalLen;
+  for (let i = 0; i < segLens.length; i++) {
+    const len = segLens[i];
+    if (targetDist <= len || i === segLens.length - 1) {
+      const t = len > 0 ? Math.min(1, Math.max(0, targetDist / len)) : 0;
+      const a = points[i];
+      const b = points[i + 1];
+      return {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t
+      };
+    }
+    targetDist -= len;
+  }
+  const last = points[points.length - 1];
+  return { x: last.x, y: last.y };
 }
 
 /**

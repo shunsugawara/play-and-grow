@@ -1,18 +1,39 @@
 {
-  "name": "LumiHop — 空間認識・ワーキングメモリゲーム",
+  "id": "./",
+  "name": "LumiHop — 空間認識・ことば・算数 7つの知育ゲーム",
   "short_name": "LumiHop",
-  "description": "5歳・7歳の子どもが遊ぶだけで空間認識能力とワーキングメモリを鍛えられるWebゲーム",
+  "description": "5歳・7歳の子どもが遊びながら空間認識・ワーキングメモリ・ひらがな漢字の書き順・音読・数感覚の7つの力を伸ばせるオフライン対応知育Webゲーム",
+  "lang": "ja",
+  "scope": "./",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#e8f5ff",
-  "theme_color": "#e8f5ff",
+  "background_color": "#dff2ff",
+  "theme_color": "#dff2ff",
   "icons": [
     {
       "src": "./assets/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

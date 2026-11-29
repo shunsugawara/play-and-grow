@@ -48,7 +48,7 @@ export const READ_STORIES = [
     ]
   },
   {
-    id: "t1_sakura", tier: 1, category: "song", sceneEmoji: "🌸", color: "#f9a8d4",
+    id: "t1_sakura", tier: 1, category: "song", sceneEmoji: "🌬️", color: "#f9a8d4",
     prompt: "✨ はるかぜで ひらひら するのは？",
     chunks: [
       [{ base: "はるかぜ" }],
@@ -220,8 +220,8 @@ export const READ_STORIES = [
     ],
     answer: { id: "sun", emoji: "☀️", label: "おひさま" },
     distractors: [
-      { id: "snowman", emoji: "⛄", label: "ゆきだるま" },
-      { id: "fish", emoji: "🐟", label: "さかな" }
+      { id: "moon", emoji: "🌙", label: "つき" },
+      { id: "cloud", emoji: "☁️", label: "くも" }
     ]
   },
   {
@@ -236,19 +236,19 @@ export const READ_STORIES = [
     ],
     answer: { id: "moon", emoji: "🌙", label: "つき" },
     distractors: [
-      { id: "fire", emoji: "🔥", label: "ひ" },
-      { id: "watermelon", emoji: "🍉", label: "すいか" }
+      { id: "sun", emoji: "☀️", label: "たいよう" },
+      { id: "cloud", emoji: "☁️", label: "くも" }
     ]
   },
   {
-    id: "t2_sunset_field", tier: 2, category: "song", sceneEmoji: "🌅", color: "#fb923c",
+    id: "t2_sunset_field", tier: 2, category: "song", sceneEmoji: "🌾", color: "#fb923c",
     prompt: "✨ たんぼの うえを あかく そめるのは？",
     chunks: [
       [{ base: "田", ruby: "た" }, { base: "んぼの" }],
-      [{ base: "上", ruby: "うえ" }, { base: "に" }],
-      [{ base: "赤", ruby: "あか" }, { base: "い" }],
-      [{ base: "夕", ruby: "ゆう" }, { base: "やけ" }],
-      [{ base: "そまる。" }]
+      [{ base: "上", ruby: "うえ" }, { base: "を" }],
+      [{ base: "赤", ruby: "あか" }, { base: "く" }],
+      [{ base: "夕", ruby: "ゆう" }, { base: "やけが" }],
+      [{ base: "そめる。" }]
     ],
     answer: { id: "sunset", emoji: "🌅", label: "ゆうやけ" },
     distractors: [
@@ -331,15 +331,15 @@ export const READ_STORIES = [
     chunks: [
       [{ base: "森", ruby: "もり" }, { base: "の" }],
       [{ base: "石", ruby: "いし" }, { base: "を" }],
-      [{ base: "めくった。" }],
-      [{ base: "小", ruby: "ちい" }, { base: "さな" }],
+      [{ base: "どかした。" }],
+      [{ base: "下", ruby: "した" }, { base: "で" }],
       [{ base: "虫", ruby: "むし" }, { base: "を" }],
       [{ base: "見", ruby: "み" }, { base: "つけた！" }]
     ],
     answer: { id: "bug", emoji: "🐞", label: "むし" },
     distractors: [
-      { id: "rocket", emoji: "🚀", label: "ろけっと" },
-      { id: "piano", emoji: "🎹", label: "ぴあの" }
+      { id: "bird", emoji: "🐦", label: "とり" },
+      { id: "fish", emoji: "🐟", label: "さかな" }
     ]
   },
   {
@@ -378,7 +378,7 @@ export const READ_STORIES = [
     ]
   },
   {
-    id: "t2_wordplay_bamboo", tier: 2, category: "wordplay", sceneEmoji: "🎋", color: "#10b981",
+    id: "t2_wordplay_bamboo", tier: 2, category: "wordplay", sceneEmoji: "🌬️", color: "#10b981",
     prompt: "✨ さらさら おとが なるのは なに？",
     chunks: [
       [{ base: "竹", ruby: "たけ" }, { base: "の" }],
@@ -413,7 +413,7 @@ export const READ_STORIES = [
   // ===== Tier 3: 小1後半（幅広い小1漢字＋2文物語・観察・季節うた・ことばあそび：12話） =====
   // --- Tier 3: 季節のうた (song) ---
   {
-    id: "t3_song_fireworks", tier: 3, category: "song", sceneEmoji: "🎆", color: "#f43f5e",
+    id: "t3_song_fireworks", tier: 3, category: "song", sceneEmoji: "🌃", color: "#f43f5e",
     prompt: "✨ どんと よぞらに さいたのは なに？",
     chunks: [
       [{ base: "よぞらに" }],
@@ -606,14 +606,14 @@ export const READ_STORIES = [
     ]
   },
   {
-    id: "t3_wordplay_balloon", tier: 3, category: "wordplay", sceneEmoji: "🎈", color: "#f472b6",
+    id: "t3_wordplay_balloon", tier: 3, category: "wordplay", sceneEmoji: "☁️", color: "#f472b6",
     prompt: "✨ いとを もつと ふわふわ うくのは？",
     chunks: [
       [{ base: "糸", ruby: "いと" }, { base: "を" }],
       [{ base: "手", ruby: "て" }, { base: "で" }],
       [{ base: "もつよ。" }],
-      [{ base: "左", ruby: "ひだり" }],
-      [{ base: "右", ruby: "みぎ" }, { base: "に" }],
+      [{ base: "右", ruby: "みぎ" }, { base: "へ" }],
+      [{ base: "左", ruby: "ひだり" }, { base: "へ" }],
       [{ base: "ふわふわ！" }]
     ],
     answer: { id: "balloon", emoji: "🎈", label: "ふうせん" },

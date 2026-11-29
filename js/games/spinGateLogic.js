@@ -89,12 +89,29 @@ export const SPINGATE_BTN_HEIGHT = 56;
  * 画面サイズに基づく SpinGate 垂直レイアウト座標を算出する。
  */
 export function computeSpinGateLayout(width, height) {
-  const controlBarY = height - 56;
+  const safeH = Math.max(120, Number.isFinite(height) && height > 0 ? height : 600);
+  const safeW = Math.max(120, Number.isFinite(width) && width > 0 ? width : 375);
+  if (safeH < 260) {
+    const btnHeight = Math.max(36, Math.round(safeH * 0.2));
+    const controlBarY = safeH - btnHeight / 2 - 8;
+    const laneBottom = controlBarY - btnHeight / 2 - 8;
+    const pieceY = Math.max(64, laneBottom - Math.round(safeH * 0.22));
+    return {
+      width: safeW,
+      height: safeH,
+      controlBarY,
+      laneBottom,
+      pieceY,
+      baseRadius: SPINGATE_BASE_RADIUS,
+      btnHeight
+    };
+  }
+  const controlBarY = safeH - 56;
   const laneBottom = controlBarY - SPINGATE_BTN_HEIGHT / 2 - 22;
   const pieceY = laneBottom - 68;
   return {
-    width,
-    height,
+    width: safeW,
+    height: safeH,
     controlBarY,
     laneBottom,
     pieceY,

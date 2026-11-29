@@ -1,0 +1,205 @@
+import {
+  STARSTEP_TIMING,
+  rotateCellCW,
+  transformSequence,
+  generateStarSequence,
+  evaluateStarTap,
+  cellKey,
+  cellsEqual,
+  pointOnSegment,
+  segmentsIntersect,
+  hasSelfIntersection,
+  isSequenceRotationallyDistinct,
+  getWatchStateAtBeat,
+  computeTwistPreviewState,
+  computeTwistState,
+  computeAssistState,
+  computeRoundReactionMs,
+  computeClockwiseArrowHead,
+  computeConstellationCentroid,
+  samplePolylinePoint
+} from "../js/games/starStepLogic.js";
+import { createSeededRng } from "./pureHarness.mjs";
+
+export function registerStarStepTests({ describe, it, assert }) {
+  describe("StarStep Logic", () => {
+    it("rotates cells 90 deg CW and returns to origin after 4 rotations", () => {
+      const start = { r: 0, c: 1 };
+      const r1 = rotateCellCW(start, 3);
+      assert.deepEqual(r1, { r: 1, c: 2 });
+
+      const full = transformSequence([start], 3, 4);
+      assert.deepEqual(full[0], start);
+    });
+
+    it("generates unique valid cells within grid bounds", () => {
+      const seq = generateStarSequence(3, 5, () => 0.37);
+      assert.equal(seq.length, 5);
+      const keys = new Set(seq.map(cellKey));
+      assert.equal(keys.size, 5);
+      for (const cell of seq) {
+        assert.ok(cell.r >= 0 && cell.r < 3);
+        assert.ok(cell.c >= 0 && cell.c < 3);
+      }
+    });
+
+    it("avoids self-intersecting edges and prefers rotationally distinct constellations for Twist", () => {
+      const rng = createSeededRng(42);
+      for (let i = 0; i < 30; i++) {
+        const seq3 = generateStarSequence(3, 4, rng, { preferAsymmetric: true });
+        assert.equal(hasSelfIntersection(seq3), false);
+        assert.equal(isSequenceRotationallyDistinct(seq3, 3), true);
+
+        const seq4 = generateStarSequence(4, 6, rng, { preferAsymmetric: true });
+        assert.equal(hasSelfIntersection(seq4), false);
+        assert.equal(isSequenceRotationallyDistinct(seq4, 4), true);
+      }
+    });
+
+    it("detects cell equality, collinear points, segment intersections, and self-intersections", () => {
+      assert.equal(cellsEqual({ r: 1, c: 2 }, { r: 1, c: 2 }), true);
+      assert.equal(cellsEqual({ r: 1, c: 2 }, { r: 2, c: 2 }), false);
+      assert.equal(cellsEqual(null, { r: 0, c: 0 }), false);
+
+      assert.equal(pointOnSegment({ r: 1, c: 1 }, { r: 0, c: 0 }, { r: 2, c: 2 }), true);
+      assert.equal(pointOnSegment({ r: 1, c: 2 }, { r: 0, c: 0 }, { r: 2, c: 2 }), false);
+
+      assert.equal(segmentsIntersect({ r: 0, c: 0 }, { r: 2, c: 2 }, { r: 0, c: 2 }, { r: 2, c: 0 }), true);
+      assert.equal(segmentsIntersect({ r: 0, c: 0 }, { r: 0, c: 2 }, { r: 1, c: 0 }, { r: 1, c: 2 }), false);
+
+      assert.equal(hasSelfIntersection([{ r: 0, c: 0 }, { r: 2, c: 2 }, { r: 0, c: 2 }, { r: 2, c: 0 }]), true);
+      assert.equal(hasSelfIntersection([{ r: 0, c: 0 }, { r: 0, c: 2 }, { r: 2, c: 2 }]), false);
+    });
+
+    it("evaluates perfect, good, and miss taps accurately", () => {
+      const target = { r: 1, c: 1 };
+      assert.equal(evaluateStarTap(target, { r: 1, c: 1 }, 0.05).grade, "perfect");
+      assert.equal(evaluateStarTap(target, { r: 1, c: 1 }, 0.92).grade, "perfect");
+      assert.equal(evaluateStarTap(target, { r: 1, c: 1 }, 0.5).grade, "good");
+      assert.equal(evaluateStarTap(target, { r: 0, c: 0 }, 0.0).grade, "miss");
+    });
+
+    it("synchronizes Watch cues strictly to integer beatClock boundaries", () => {
+      assert.deepEqual(getWatchStateAtBeat(0.5, 3), { cueIndex: -1, finished: false });
+      assert.deepEqual(getWatchStateAtBeat(1.0, 3), { cueIndex: 0, finished: false });
+      assert.deepEqual(getWatchStateAtBeat(2.0, 3), { cueIndex: 1, finished: false });
+      assert.deepEqual(getWatchStateAtBeat(3.0, 3), { cueIndex: 2, finished: false });
+      assert.deepEqual(getWatchStateAtBeat(3.99, 3), { cueIndex: 2, finished: false });
+      assert.deepEqual(getWatchStateAtBeat(4.0, 3), { cueIndex: 2, finished: true });
+    });
+
+    it("computes 3-stage Twist state and keeps 90 deg orientation on completion", () => {
+      const s0 = computeTwistState(0.15);
+      assert.equal(s0.stage, "anticipation");
+      assert.equal(s0.angle, 0);
+      assert.equal(s0.afterimageAlpha, 1);
+
+      const sRot = computeTwistState(0.725);
+      assert.equal(sRot.stage, "rotate");
+      assert.ok(sRot.angle > 0 && sRot.angle < Math.PI / 2);
+      assert.ok(sRot.afterimageAlpha > 0.5);
+
+      const sSettle = computeTwistState(1.30);
+      assert.equal(sSettle.stage, "settle");
+      assert.equal(sSettle.angle, Math.PI / 2);
+      assert.ok(sSettle.afterimageAlpha > 0 && sSettle.afterimageAlpha < 0.88);
+
+      const sDone = computeTwistState(STARSTEP_TIMING.twistTotalSec);
+      assert.equal(sDone.finished, true);
+      assert.equal(sDone.angle, Math.PI / 2);
+      assert.equal(sDone.afterimageAlpha, 0);
+    });
+
+    it("computes twistPreview sweep, ghostAlpha, windupAngle, and completion boundaries", () => {
+      const p0 = computeTwistPreviewState(0);
+      assert.equal(p0.progress, 0);
+      assert.equal(p0.sweepProgress, 0);
+      assert.equal(p0.windupAngle, 0);
+      assert.equal(p0.finished, false);
+      assert.ok(p0.ghostAlpha > 0 && p0.ghostAlpha <= 1);
+
+      const pMid = computeTwistPreviewState(0.325);
+      assert.ok(Math.abs(pMid.sweepProgress - 0.5) < 1e-6);
+      assert.equal(pMid.windupAngle, 0);
+      assert.equal(pMid.finished, false);
+
+      const pWind = computeTwistPreviewState(0.65);
+      assert.equal(pWind.sweepProgress, 1);
+      assert.ok(pWind.windupAngle < 0 && pWind.windupAngle > -0.075);
+      assert.equal(pWind.finished, false);
+
+      const pEnd = computeTwistPreviewState(STARSTEP_TIMING.twistPreviewSec);
+      assert.equal(pEnd.progress, 1);
+      assert.equal(pEnd.sweepProgress, 1);
+      assert.ok(Math.abs(pEnd.windupAngle - (-0.075)) < 1e-6);
+      assert.equal(pEnd.finished, true);
+    });
+
+    it("computes constellation centroid and arc-length polyline sample points", () => {
+      const centroid = computeConstellationCentroid([
+        { r: 0, c: 0 },
+        { r: 0, c: 2 },
+        { r: 2, c: 2 },
+        { r: 2, c: 0 }
+      ]);
+      assert.deepEqual(centroid, { r: 1, c: 1 });
+      assert.deepEqual(computeConstellationCentroid([]), { r: 0, c: 0 });
+
+      const pts = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }];
+      assert.deepEqual(samplePolylinePoint(pts, 0), { x: 0, y: 0 });
+      assert.deepEqual(samplePolylinePoint(pts, 0.5), { x: 100, y: 0 });
+      assert.deepEqual(samplePolylinePoint(pts, 0.75), { x: 100, y: 50 });
+      assert.deepEqual(samplePolylinePoint([], 0.5), { x: 0, y: 0 });
+      assert.deepEqual(samplePolylinePoint([{ x: 42, y: 7 }], 0.5), { x: 42, y: 7 });
+    });
+
+    it("provides non-spoiling visual assist that escalates on idle timeout or misses", () => {
+      assert.deepEqual(computeAssistState({ isFirstEver: false, idleSec: 0, consecutiveMisses: 0 }), {
+        showPulseHint: false,
+        showHandGuide: false
+      });
+      assert.deepEqual(computeAssistState({ isFirstEver: false, idleSec: 2.8, consecutiveMisses: 0 }), {
+        showPulseHint: true,
+        showHandGuide: false
+      });
+      assert.deepEqual(computeAssistState({ isFirstEver: false, idleSec: 4.5, consecutiveMisses: 0 }), {
+        showPulseHint: true,
+        showHandGuide: true
+      });
+      assert.deepEqual(computeAssistState({ isFirstEver: false, idleSec: 0, consecutiveMisses: 1 }), {
+        showPulseHint: true,
+        showHandGuide: false
+      });
+      assert.deepEqual(computeAssistState({ isFirstEver: false, idleSec: 0, consecutiveMisses: 2 }), {
+        showPulseHint: true,
+        showHandGuide: true
+      });
+      assert.deepEqual(computeAssistState({ isFirstEver: true, idleSec: 0, consecutiveMisses: 0 }), {
+        showPulseHint: true,
+        showHandGuide: true
+      });
+    });
+
+    it("computes normalized step-average reaction time across the whole round", () => {
+      const avg = computeRoundReactionMs([2400, 700, 700], { targetMs: 1500 });
+      assert.equal(avg, 1267);
+      const clamped = computeRoundReactionMs([20000, 600], { targetMs: 1500 });
+      assert.equal(clamped, 2175);
+      assert.equal(computeRoundReactionMs([], { targetMs: 1500 }), 1500);
+    });
+
+    it("places clockwise twist arrow head pointing along the clockwise tangent", () => {
+      const endAngle = Math.PI * 0.45;
+      const arrow = computeClockwiseArrowHead(0, 0, 48, endAngle, 16);
+      const baseMidX = (arrow.left.x + arrow.right.x) / 2;
+      const baseMidY = (arrow.left.y + arrow.right.y) / 2;
+      const dirX = arrow.tip.x - baseMidX;
+      const dirY = arrow.tip.y - baseMidY;
+      const cwTanX = -Math.sin(endAngle);
+      const cwTanY = Math.cos(endAngle);
+      const dot = dirX * cwTanX + dirY * cwTanY;
+      assert.ok(dot > 0, "Arrow tip should align with clockwise tangent");
+      assert.ok(dirX < 0, "At +0.45*PI, clockwise tangent must point left (-X)");
+    });
+  });
+}

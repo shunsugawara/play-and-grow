@@ -141,6 +141,15 @@ function buildHandOrbs(requiredValues, orbCount, poolMin, poolMax, forbiddenAnsw
     }
   }
 
+  // poolMax が狭く一次プールが不足する場合は上方に拡張し、ダミーオーブの重複フォールバックを防ぐ
+  let extraVal = poolMax + 1;
+  while (primaryPool.length < neededDummies && extraVal <= NUMBEAM_ORB_MAX_VALUE) {
+    if (extraVal !== forbiddenAnswer && !existingSet.has(extraVal)) {
+      primaryPool.push(extraVal);
+    }
+    extraVal++;
+  }
+
   const shuffledPrimary = shuffleCopy(primaryPool, rng);
   const shuffledSecondary = shuffleCopy(secondaryPool, rng);
 
@@ -293,23 +302,31 @@ export function generateNumBeamWave(params, options = {}, rng = Math.random) {
     };
   }
 
-  // Tier 1: サブタイジング（1..5）
+  // Tier 1: サブタイジング（前半 1..5 サイコロ配置 / 後半 skill>=2.1 は 6..9 の 5のまとまり配置）
   if (tier === 1) {
     const rawMax = Number(safeParams.maxTarget);
-    const maxTarget = Number.isFinite(rawMax) ? Math.min(5, Math.max(1, Math.round(rawMax))) : 5;
-    const target = pickDifferent(1, maxTarget, prevTarget, rng);
+    const defaultMax = skill >= 2.1 ? 9 : 5;
+    const maxTarget = Number.isFinite(rawMax) ? Math.min(9, Math.max(1, Math.round(rawMax))) : defaultMax;
+    const minTarget = skill >= 2.1 && maxTarget >= 6 ? 6 : 1;
+    const target = pickDifferent(minTarget, maxTarget, prevTarget, rng);
 
     const useMergeSplit = allowMerge && target >= 3 && safeRandom(rng) < 0.45;
     let requiredValues;
     if (useMergeSplit) {
-      const a = randInt(1, target - 1, rng);
-      const b = target - a;
-      requiredValues = [a, b];
+      if (target >= 6) {
+        // 6..9 の「5のまとまり」段階では [5, target - 5] の合体で 5+k 構造を定着させる
+        requiredValues = [5, target - 5];
+      } else {
+        const a = randInt(1, target - 1, rng);
+        const b = target - a;
+        requiredValues = [a, b];
+      }
     } else {
       requiredValues = [target];
     }
 
-    const handOrbs = buildHandOrbs(requiredValues, orbCount, 1, Math.max(5, maxTarget), target, rng);
+    const poolMax = Math.min(9, Math.max(5, maxTarget, orbCount + requiredValues.length));
+    const handOrbs = buildHandOrbs(requiredValues, orbCount, 1, poolMax, target, rng);
     return {
       tier: 1,
       mode: NUMBEAM_MODES.SUBITIZE,
@@ -409,15 +426,43 @@ export function generateNumBeamWave(params, options = {}, rng = Math.random) {
   }
 
   // Tier 4: くり下がりひき算（minuend ∈ [11..18], subtrahend ∈ [2..9], answer ∈ [2..9]）
-  const minuend = pickDifferent(11, 18, prevTarget, rng);
+  const prevBase = Number(safeOptions.prevBase);
+  const prevSubtrahend = Number(safeOptions.prevSubtrahend);
+  const minuendCandidates = [];
+  for (let m = 11; m <= 18; m++) {
+    if (Number.isFinite(prevBase) && m === prevBase) continue;
+    // 前回の答えが 9 のときは 18 (= 18 - 9 = 9 固定) を避け、連続同一解答を抑止する
+    if (Number.isFinite(prevTarget) && prevTarget === 9 && m === 18) continue;
+    minuendCandidates.push(m);
+  }
+  const minuend = minuendCandidates.length > 0
+    ? minuendCandidates[randInt(0, minuendCandidates.length - 1, rng)]
+    : pickDifferent(11, 18, prevBase, rng);
   const ones = minuend - 10; // 1..8
   const minSubtrahend = Math.max(2, ones + 1); // 必ずくり下がり発生 & subtrahend >= 2
-  const subtrahend = randInt(minSubtrahend, 9, rng);
+
+  let subCandidates = [];
+  for (let s = minSubtrahend; s <= 9; s++) {
+    if (Number.isFinite(prevTarget) && (minuend - s) === prevTarget) continue;
+    if (Number.isFinite(prevSubtrahend) && s === prevSubtrahend) continue;
+    subCandidates.push(s);
+  }
+  if (subCandidates.length === 0) {
+    for (let s = minSubtrahend; s <= 9; s++) {
+      if (Number.isFinite(prevTarget) && (minuend - s) === prevTarget) continue;
+      subCandidates.push(s);
+    }
+  }
+  if (subCandidates.length === 0) {
+    for (let s = minSubtrahend; s <= 9; s++) subCandidates.push(s);
+  }
+  const subtrahend = subCandidates[randInt(0, subCandidates.length - 1, rng)];
   const answerValue = minuend - subtrahend; // 2..9
   const fromTen = 10 - subtrahend; // 10から引いた残り (1..8), fromTen + ones === answerValue
 
-  // 減加法（fromTen + ones の合体/二段階）または正解値直接発射を保証
-  const useGenkahoMerge = allowMerge && safeRandom(rng) < 0.55;
+  // テンフレーム可視域 (skill < 7.8) のみ減加法合体必須を混ぜ、暗算フェード域 (showTenFrame=false) では正解オーブを常時保証
+  const hasTenFrame = safeParams.showTenFrame !== undefined ? Boolean(safeParams.showTenFrame) : skill < 7.8;
+  const useGenkahoMerge = allowMerge && hasTenFrame && safeRandom(rng) < 0.55;
   const requiredValues = useGenkahoMerge ? [fromTen, ones] : [answerValue];
   const handOrbs = buildHandOrbs(requiredValues, orbCount, 1, 9, answerValue, rng);
 
@@ -458,19 +503,19 @@ export function isWaveSolvable(waveState) {
 
   const vals = waveState.handOrbs.map((o) => toFiniteInt(o?.value, 0));
 
-  // Tier 3 (carryAdd) で未10突破状態なら、さくらんぼ二段階 (toTen, remainder) の両方が独立オーブとして存在することを必須とする
+  // 直接単発解（CARRY_ADD で既に toTen + remainder を合体して [needed] 1個にした状態も含む）
+  if (vals.includes(needed)) return true;
+
+  // Tier 3 (carryAdd) で未10突破・未合体状態なら、さくらんぼ二段階 (toTen, remainder) の両方が独立オーブとして存在することを必須とする
   if (waveState.mode === NUMBEAM_MODES.CARRY_ADD && charged < 10 && waveState.cherrySplit) {
     const { toTen, remainder } = waveState.cherrySplit;
-    const idx1 = vals.indexOf(toTen);
-    if (idx1 === -1) return false;
-    const idx2 = vals.findIndex((v, i) => i !== idx1 && v === remainder);
-    if (idx2 === -1) return false;
-    if (toTen + remainder !== needed) return false;
-    return true;
+    if (toTen + remainder === needed) {
+      const idx1 = vals.indexOf(toTen);
+      if (idx1 === -1) return false;
+      const idx2 = vals.findIndex((v, i) => i !== idx1 && v === remainder);
+      return idx2 !== -1;
+    }
   }
-
-  // 直接単発解
-  if (vals.includes(needed)) return true;
 
   // 2オーブ合体または2段階チャージ解
   for (let i = 0; i < vals.length; i++) {
@@ -577,6 +622,7 @@ export function evaluateBeamShot(waveState, shotValue) {
  */
 export function computeNumBeamAssist({
   isFirstEver = false,
+  isMechanicIntro = false,
   idleSec = 0,
   consecutiveMisses = 0,
   safetyTriggered = false
@@ -586,6 +632,7 @@ export function computeNumBeamAssist({
 
   const showHandGuide = Boolean(
     isFirstEver ||
+    isMechanicIntro ||
     safetyTriggered ||
     safeMisses >= NUMBEAM_TIMING.consecutiveMissHandThreshold ||
     safeIdle >= NUMBEAM_TIMING.idleHandGuideSec

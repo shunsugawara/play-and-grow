@@ -1,17 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import {
-  computeTrajectory,
-  createLaunchVelocity,
-  sliceTrajectoryFromBall,
-  isBallInCatchZone,
-  createOrder,
-  evaluateBallCatch,
-  evaluateBallPass,
-  HAZARD_TYPE
-} from "../js/games/orbitCatchLogic.js";
+import { HAZARD_TYPE } from "../js/games/orbitCatchLogic.js";
 import { OrbitCatchGame } from "../js/games/orbitCatch.js";
 import { StorageManager } from "../js/core/storage.js";
+import { registerOrbitCatchTests } from "./orbitCatch.suite.mjs";
+
+registerOrbitCatchTests({ describe, it, assert });
 
 function createMockCanvas(width = 375, height = 667) {
   const listeners = new Map();
@@ -91,115 +85,6 @@ function createMockSynth() {
     playFanfare: noop
   };
 }
-
-describe("OrbitCatch Logic", () => {
-  it("computes straight and reflected wall trajectories accurately", () => {
-    const bounds = { left: 20, right: 220 };
-    const straight = computeTrajectory(120, 50, 0, 100, bounds, 350);
-    assert.equal(straight.bounces, 0);
-    assert.equal(straight.landingX, 120);
-    assert.equal(straight.points[straight.points.length - 1].y, 350);
-
-    const bounced = computeTrajectory(120, 50, 100, 100, bounds, 350);
-    assert.equal(bounced.bounces, 1);
-    assert.equal(bounced.points[1].x, 220);
-    assert.equal(Math.round(bounced.landingX), 20);
-  });
-
-  it("guarantees exact wall bounce counts (0, 1, 2) from any startX", () => {
-    const bounds = { left: 40, right: 335 };
-    const startXs = [40, 65, 110, 187.5, 260, 310, 335];
-    const rngSamples = [0, 0.15, 0.49, 0.51, 0.85, 0.99];
-
-    for (const desiredBounces of [0, 1, 2]) {
-      for (const startX of startXs) {
-        for (const r of rngSamples) {
-          const vel = createLaunchVelocity(startX, 82, 589, bounds, 240, desiredBounces, () => r);
-          const traj = computeTrajectory(startX, 82, vel.vx, vel.vy, bounds, 589);
-          assert.equal(
-            traj.bounces,
-            desiredBounces,
-            `Expected ${desiredBounces} bounces at startX=${startX}, rng=${r}, got ${traj.bounces}`
-          );
-        }
-      }
-    }
-  });
-
-  it("slices trajectory strictly from ball current position toward future path", () => {
-    const bounds = { left: 40, right: 335 };
-    const vel = createLaunchVelocity(180, 82, 589, bounds, 240, 2, () => 0.4);
-    const traj = computeTrajectory(180, 82, vel.vx, vel.vy, bounds, 589);
-    assert.equal(traj.bounces, 2);
-
-    const firstBounceY = traj.points[1].y;
-    const secondBounceY = traj.points[2].y;
-
-    // 発射直後：2つの反射点が未来に含まれ、remainingRatio は 1 に近い
-    const atStart = sliceTrajectoryFromBall(traj, 180, 82, 0.62, 110);
-    assert.equal(atStart.points[0].y, 82);
-    assert.ok(atStart.remainingRatio > 0.99);
-    assert.ok(atStart.points.every((p) => p.y >= 82));
-
-    // 1回目の反射直後：過去の軌道は残らず、始点Yは現在位置、残る反射点は2回目のみ
-    const midY = (firstBounceY + secondBounceY) / 2;
-    const afterFirstBounce = sliceTrajectoryFromBall(traj, 180, midY, 0.4, 110);
-    assert.ok(Math.abs(afterFirstBounce.points[0].y - midY) < 1e-6);
-    assert.ok(afterFirstBounce.points.every((p) => p.y >= midY - 1e-6));
-    assert.ok(afterFirstBounce.bouncePoints.every((bp) => bp.y > midY));
-    assert.ok(afterFirstBounce.remainingRatio < atStart.remainingRatio);
-
-    // 2回目の反射後・着地直前：全残余パスが minLookAheadPx=110 の下限で着地点まで届く
-    const nearLandingY = 589 - 40;
-    const nearEnd = sliceTrajectoryFromBall(traj, 180, nearLandingY, 0.22, 110);
-    assert.equal(nearEnd.bouncePoints.length, 0);
-    assert.equal(nearEnd.points[nearEnd.points.length - 1].y, 589);
-
-    // 着地到達後：空配列
-    const pastEnd = sliceTrajectoryFromBall(traj, 180, 595, 0.5, 110);
-    assert.equal(pastEnd.points.length, 0);
-    assert.equal(pastEnd.remainingRatio, 0);
-  });
-
-  it("applies asymmetric hitboxes (lenient for expected target, strict for hazard/wrong order)", () => {
-    const order = ["star", "gem"];
-    const base = { ballY: 500, ballRadius: 22, catcherX: 180, catcherY: 500, catcherWidth: 80, order, orderIndex: 0 };
-
-    // 中心から 40 + 22 * 0.50 = 51px 離れたエッジ位置
-    const edgeX = 180 + 51;
-    assert.equal(isBallInCatchZone({ ...base, ballX: edgeX, ballType: "star" }), true);
-    assert.equal(isBallInCatchZone({ ...base, ballX: edgeX, ballType: HAZARD_TYPE }), false);
-    assert.equal(isBallInCatchZone({ ...base, ballX: edgeX, ballType: "gem" }), false);
-
-    // ハザードでも 40 + 22 * 0.25 = 45.5px なら接触判定
-    assert.equal(isBallInCatchZone({ ...base, ballX: 180 + 45.5, ballType: HAZARD_TYPE }), true);
-  });
-
-  it("creates unique symbol order of requested length", () => {
-    const order = createOrder(3, () => 0.5);
-    assert.equal(order.length, 3);
-    assert.equal(new Set(order).size, 3);
-  });
-
-  it("evaluates target catch, wrong order, hazard, and safe avoidance", () => {
-    const order = ["star", "gem"];
-    assert.deepEqual(evaluateBallCatch("star", order, 0), {
-      outcome: "hit",
-      reason: "matched",
-      completedOrder: false
-    });
-    assert.deepEqual(evaluateBallCatch("gem", order, 1), {
-      outcome: "hit",
-      reason: "matched",
-      completedOrder: true
-    });
-    assert.equal(evaluateBallCatch("gem", order, 0).outcome, "miss");
-    assert.equal(evaluateBallCatch(HAZARD_TYPE, order, 0).outcome, "miss");
-
-    assert.equal(evaluateBallPass(HAZARD_TYPE, order, 0).outcome, "avoided");
-    assert.equal(evaluateBallPass("star", order, 0).outcome, "miss");
-  });
-});
 
 describe("OrbitCatchGame Integration (Controls, Onboarding & Memory UI)", () => {
   it("handles multi-touch, pointercancel, hybrid relative drag, 360px resize, 2-stage onboarding, and instant hazard avoid", () => {
@@ -349,6 +234,283 @@ describe("OrbitCatchGame Integration (Controls, Onboarding & Memory UI)", () => 
       game._render(ctx, 360, 640, 1200);
       game.orderBannerTimer = 0.5;
       game._render(ctx, 360, 640, 1300);
+
+      game.destroy();
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCaf;
+    }
+  });
+
+  it("applies low-DDA visual magnet assist without pulling hazards and awards +2 combo & ★×2 on 2-bounce super catch", () => {
+    const prevWindow = globalThis.window;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCaf = globalThis.cancelAnimationFrame;
+
+    globalThis.window = {
+      devicePixelRatio: 1,
+      addEventListener: () => {},
+      removeEventListener: () => {}
+    };
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+
+    try {
+      // 1. 5歳向け低DDA（chick skill=1.5）の磁気アシストと制限モックctx描画検証
+      const lowMap = new Map();
+      const lowStorage = new StorageManager({
+        getItem: (k) => lowMap.get(k) ?? null,
+        setItem: (k, v) => lowMap.set(k, v)
+      });
+      lowStorage.setActiveProfile("chick");
+
+      const lowCanvas = createMockCanvas(375, 667);
+      const synth = createMockSynth();
+      const lowGame = new OrbitCatchGame(lowCanvas, { storage: lowStorage, synth });
+      lowGame.start();
+      lowGame.ordersCompleted = 1;
+      lowGame._startOrder(false);
+      lowGame.orderBannerTimer = 0;
+
+      const targetType = lowGame.order[lowGame.orderIndex];
+      lowGame.catcherX = 180;
+      lowGame.catcherTargetX = 180;
+      lowGame.balls = [{
+        type: targetType,
+        x: 232,
+        y: lowGame.catcherY - 62,
+        vx: 0,
+        vy: 140,
+        radius: 22,
+        traj: { points: [{ x: 232, y: 82 }, { x: 232, y: lowGame.catcherY }], landingX: 232, bounces: 0, flightTime: 2 },
+        spawnTime: 0,
+        rot: 0,
+        bouncesSoFar: 0,
+        isSuper: false,
+        magnetProximity: 0,
+        trail: [],
+        guideRatio: 1.0
+      }];
+      lowGame._update(0.05);
+      assert.equal(lowGame.balls.length, 1);
+      assert.ok(lowGame.balls[0].x < 232, "low-DDA magnet pulls target ball toward catcher");
+      assert.ok(lowGame.balls[0].magnetProximity > 0);
+      lowGame._render(lowCanvas.getContext("2d"), 375, 667, 1500);
+
+      // ハザード玉は磁場で引き寄せられない
+      lowGame.balls = [{
+        type: HAZARD_TYPE,
+        x: 232,
+        y: lowGame.catcherY - 62,
+        vx: 0,
+        vy: 140,
+        radius: 22,
+        traj: { points: [{ x: 232, y: 82 }, { x: 232, y: lowGame.catcherY }], landingX: 232, bounces: 0, flightTime: 2 },
+        spawnTime: 0,
+        rot: 0,
+        bouncesSoFar: 0,
+        isSuper: false,
+        magnetProximity: 0,
+        trail: [],
+        guideRatio: 1.0
+      }];
+      lowGame._update(0.05);
+      assert.equal(lowGame.balls[0].x, 232);
+      assert.equal(lowGame.balls[0].magnetProximity, 0);
+      lowGame.destroy();
+
+      // 2. 7歳向け高DDA（skill >= 6.0）で2回反射スーパーオーブ覚醒＆★×2ボーナス検証
+      const highMap = new Map();
+      const highStorage = new StorageManager({
+        getItem: (k) => highMap.get(k) ?? null,
+        setItem: (k, v) => highMap.set(k, v)
+      });
+      highStorage.setActiveProfile("fox");
+      highStorage.getGameStats("orbitCatch").skill = 7.0;
+
+      let completedSummary = null;
+      const highCanvas = createMockCanvas(375, 667);
+      const highGame = new OrbitCatchGame(highCanvas, {
+        storage: highStorage,
+        synth,
+        onComplete: (summary) => { completedSummary = summary; }
+      });
+      highGame.start();
+      highGame.ordersCompleted = 2;
+      highGame._startOrder(false);
+      highGame.orderBannerTimer = 0;
+
+      const highTarget = highGame.order[highGame.orderIndex];
+      const bounds = { left: highGame.wallMargin + 22, right: 375 - highGame.wallMargin - 22 };
+
+      // 1回反射のみの通常キャッチではスーパー発動しない
+      highGame.balls = [{
+        type: highTarget,
+        x: highGame.catcherX,
+        y: highGame.catcherY,
+        vx: 0,
+        vy: 150,
+        radius: 22,
+        traj: { points: [{ x: highGame.catcherX, y: 82 }, { x: highGame.catcherX, y: highGame.catcherY }], landingX: highGame.catcherX, bounces: 1, flightTime: 2 },
+        spawnTime: 0,
+        rot: 0,
+        bouncesSoFar: 1,
+        isSuper: false,
+        magnetProximity: 0,
+        trail: [],
+        guideRatio: 0.4
+      }];
+      highGame._update(0.016);
+      assert.equal(highGame.combo, 1);
+      assert.equal(highGame.superCatchCount, 0);
+
+      // 2つ目のシンボルで壁2回反射をシミュレート -> isSuper === true 覚醒 -> スーパーキャッチ
+      const secondTarget = highGame.order[highGame.orderIndex];
+      highGame.balls = [{
+        type: secondTarget,
+        x: bounds.left + 1,
+        y: 200,
+        vx: -200,
+        vy: 120,
+        radius: 22,
+        traj: { points: [{ x: 180, y: 82 }, { x: bounds.left, y: 200 }, { x: bounds.right, y: 360 }, { x: 180, y: highGame.catcherY }], landingX: 180, bounces: 2, flightTime: 2 },
+        spawnTime: 0,
+        rot: 0,
+        bouncesSoFar: 0,
+        isSuper: false,
+        magnetProximity: 0,
+        trail: [{ x: bounds.left + 12, y: 192 }],
+        guideRatio: 0.4
+      }];
+      // 1回目左壁反射
+      highGame._update(0.02);
+      assert.equal(highGame.balls[0].bouncesSoFar, 1);
+      assert.equal(highGame.balls[0].isSuper, false);
+
+      // 2回目右壁反射
+      highGame.balls[0].x = bounds.right - 1;
+      highGame.balls[0].vx = 200;
+      highGame._update(0.02);
+      assert.equal(highGame.balls[0].bouncesSoFar, 2);
+      assert.equal(highGame.balls[0].isSuper, true);
+
+      // 黄金スーパーオーブ描画が既存モックctxでエラーなく完走すること
+      highGame._render(highCanvas.getContext("2d"), 375, 667, 2000);
+
+      // キャッチで combo +2, superCatchCount === 1, starsEarned ボーナス加算
+      const prevStars = highGame.starsEarned;
+      highGame.balls[0].x = highGame.catcherX;
+      highGame.balls[0].y = highGame.catcherY;
+      highGame._update(0.016);
+      assert.equal(highGame.combo, 3); // 1 + 2
+      assert.equal(highGame.superCatchCount, 1);
+      assert.ok(highGame.starsEarned >= prevStars + 1);
+
+      highGame._finishSession();
+      assert.ok(completedSummary);
+      assert.equal(completedSummary.superCatchCount, 1);
+      assert.ok(completedSummary.customMessage.includes("スーパーキャッチ"));
+      highGame.destroy();
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCaf;
+    }
+  });
+
+  it("positions paddle at h-124 with thumb control band at catcherY+56 and renders above-finger echo when touching paddle directly", () => {
+    const prevWindow = globalThis.window;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCaf = globalThis.cancelAnimationFrame;
+
+    globalThis.window = {
+      devicePixelRatio: 1,
+      addEventListener: () => {},
+      removeEventListener: () => {}
+    };
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+
+    try {
+      const storeMap = new Map();
+      const storage = new StorageManager({
+        getItem: (k) => storeMap.get(k) ?? null,
+        setItem: (k, v) => storeMap.set(k, v)
+      });
+      storage.setActiveProfile("chick");
+
+      const canvas = createMockCanvas(375, 667);
+      const synth = createMockSynth();
+      const game = new OrbitCatchGame(canvas, { storage, synth });
+      game.start();
+
+      // 1. レイアウト高さ（catcherY = h - 124, trackY = catcherY + 56）と軌道予測の100%整合
+      assert.equal(game.catcherY, 667 - 124); // 543
+      assert.equal(game.trackY, game.catcherY + 56); // 599
+      game.orderBannerTimer = 0;
+      game._spawnBall();
+      assert.equal(game.balls[0].traj.points[game.balls[0].traj.points.length - 1].y, game.catcherY);
+
+      // 2. 下部サムハンドル帯（catcherY + 56）掴みで「指の56px上でパドルが1:1追従」
+      game.catcherX = 180;
+      game.catcherTargetX = 180;
+      const thumbY = game.catcherY + 56;
+      canvas.dispatch("pointerdown", 188, thumbY, 1);
+      assert.equal(game.dragging, true);
+      assert.equal(game.dragMode, "direct");
+      assert.equal(game.activePointerY, thumbY);
+      assert.ok(Math.abs(game.activePointerY - game.catcherY) > 46); // エコー不要な正規サム操作
+
+      canvas.dispatch("pointermove", 245, thumbY + 4, 1);
+      assert.equal(game.catcherTargetX, 245);
+      // 描画パス完走（サムグリップレール＆テザービーム）
+      const ctx = canvas.getContext("2d");
+      game._render(ctx, 375, 667, 2000);
+      canvas.dispatch("pointerup", 245, thumbY + 4, 1);
+      assert.equal(game.activePointerY, null);
+
+      // 3. パドル直上接触（|activePointerY - catcherY| <= 46）時は activePointerY - 58 にエコーパドルを描画
+      const translates = [];
+      const origTranslate = ctx.translate;
+      ctx.translate = (tx, ty) => {
+        translates.push({ tx, ty });
+        origTranslate(tx, ty);
+      };
+
+      canvas.dispatch("pointerdown", 245, game.catcherY + 10, 2);
+      assert.equal(game.dragMode, "direct");
+      assert.equal(game.activePointerY, game.catcherY + 10);
+      game._render(ctx, 375, 667, 2500);
+
+      const expectedEchoY = Math.max(96, (game.catcherY + 10) - 58);
+      assert.ok(
+        translates.some((pt) => Math.abs(pt.ty - expectedEchoY) < 1e-6),
+        `expected above-finger echo translate at y=${expectedEchoY}`
+      );
+      canvas.dispatch("pointerup", 245, game.catcherY + 10, 2);
+
+      // 4. 物理キャッチ判定は依然として catcherY 基準で 1px のズレなく動作する
+      game.catcherX = 245;
+      game.catcherTargetX = 245;
+      game.balls = [{
+        type: game.order[game.orderIndex],
+        x: 245,
+        y: game.catcherY,
+        vx: 0,
+        vy: 150,
+        radius: 22,
+        traj: { points: [{ x: 245, y: 82 }, { x: 245, y: game.catcherY }], landingX: 245, bounces: 0, flightTime: 2 },
+        spawnTime: 0,
+        rot: 0,
+        bouncesSoFar: 0,
+        isSuper: false,
+        magnetProximity: 0,
+        trail: [],
+        guideRatio: 1.0
+      }];
+      game._update(0.016);
+      assert.equal(game.sessionHits, 1);
 
       game.destroy();
     } finally {

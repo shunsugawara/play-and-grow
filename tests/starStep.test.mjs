@@ -1,30 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import {
-  STARSTEP_TIMING,
-  rotateCellCW,
-  transformSequence,
-  generateStarSequence,
-  evaluateStarTap,
-  cellKey,
-  hasSelfIntersection,
-  isSequenceRotationallyDistinct,
-  getWatchStateAtBeat,
-  computeTwistState,
-  computeAssistState,
-  computeRoundReactionMs,
-  computeClockwiseArrowHead
-} from "../js/games/starStepLogic.js";
+import { STARSTEP_TIMING, transformSequence } from "../js/games/starStepLogic.js";
 import { StorageManager } from "../js/core/storage.js";
 import { StarStepGame } from "../js/games/starStep.js";
+import { registerStarStepTests } from "./starStep.suite.mjs";
 
-function createSeededRng(seed = 123456) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 0x100000000;
-  };
-}
+registerStarStepTests({ describe, it, assert });
 
 function createMockCanvas() {
   const listeners = new Map();
@@ -78,134 +59,13 @@ function createMockSynth() {
     playBeatTick(accent) { this.calls.push(`beat:${accent}`); },
     playStepCue(idx) { this.calls.push(`cue:${idx}`); },
     playHop(idx, perfect) { this.calls.push(`hop:${idx}:${perfect}`); },
+    playRotate() { this.calls.push("rotate"); },
     playGentleMiss() { this.calls.push("miss"); },
     playTwistWhoosh() { this.calls.push("twist"); },
+    playRoundClear() { this.calls.push("roundClear"); },
     playFanfare() { this.calls.push("fanfare"); }
   };
 }
-
-describe("StarStep Logic", () => {
-  it("rotates cells 90 deg CW and returns to origin after 4 rotations", () => {
-    const start = { r: 0, c: 1 };
-    const r1 = rotateCellCW(start, 3);
-    assert.deepEqual(r1, { r: 1, c: 2 });
-
-    const full = transformSequence([start], 3, 4);
-    assert.deepEqual(full[0], start);
-  });
-
-  it("generates unique valid cells within grid bounds", () => {
-    const seq = generateStarSequence(3, 5, () => 0.37);
-    assert.equal(seq.length, 5);
-    const keys = new Set(seq.map(cellKey));
-    assert.equal(keys.size, 5);
-    for (const cell of seq) {
-      assert.ok(cell.r >= 0 && cell.r < 3);
-      assert.ok(cell.c >= 0 && cell.c < 3);
-    }
-  });
-
-  it("avoids self-intersecting edges and prefers rotationally distinct constellations for Twist", () => {
-    const rng = createSeededRng(42);
-    for (let i = 0; i < 30; i++) {
-      const seq3 = generateStarSequence(3, 4, rng, { preferAsymmetric: true });
-      assert.equal(hasSelfIntersection(seq3), false);
-      assert.equal(isSequenceRotationallyDistinct(seq3, 3), true);
-
-      const seq4 = generateStarSequence(4, 6, rng, { preferAsymmetric: true });
-      assert.equal(hasSelfIntersection(seq4), false);
-      assert.equal(isSequenceRotationallyDistinct(seq4, 4), true);
-    }
-  });
-
-  it("evaluates perfect, good, and miss taps accurately", () => {
-    const target = { r: 1, c: 1 };
-    assert.equal(evaluateStarTap(target, { r: 1, c: 1 }, 0.05).grade, "perfect");
-    assert.equal(evaluateStarTap(target, { r: 1, c: 1 }, 0.92).grade, "perfect");
-    assert.equal(evaluateStarTap(target, { r: 1, c: 1 }, 0.5).grade, "good");
-    assert.equal(evaluateStarTap(target, { r: 0, c: 0 }, 0.0).grade, "miss");
-  });
-
-  it("synchronizes Watch cues strictly to integer beatClock boundaries", () => {
-    assert.deepEqual(getWatchStateAtBeat(0.5, 3), { cueIndex: -1, finished: false });
-    assert.deepEqual(getWatchStateAtBeat(1.0, 3), { cueIndex: 0, finished: false });
-    assert.deepEqual(getWatchStateAtBeat(2.0, 3), { cueIndex: 1, finished: false });
-    assert.deepEqual(getWatchStateAtBeat(3.0, 3), { cueIndex: 2, finished: false });
-    assert.deepEqual(getWatchStateAtBeat(3.99, 3), { cueIndex: 2, finished: false });
-    assert.deepEqual(getWatchStateAtBeat(4.0, 3), { cueIndex: 2, finished: true });
-  });
-
-  it("computes 3-stage Twist state and keeps 90 deg orientation on completion", () => {
-    const s0 = computeTwistState(0.15);
-    assert.equal(s0.stage, "anticipation");
-    assert.equal(s0.angle, 0);
-    assert.equal(s0.afterimageAlpha, 1);
-
-    const sRot = computeTwistState(0.725);
-    assert.equal(sRot.stage, "rotate");
-    assert.ok(sRot.angle > 0 && sRot.angle < Math.PI / 2);
-    assert.ok(sRot.afterimageAlpha > 0.5);
-
-    const sSettle = computeTwistState(1.30);
-    assert.equal(sSettle.stage, "settle");
-    assert.equal(sSettle.angle, Math.PI / 2);
-    assert.ok(sSettle.afterimageAlpha > 0 && sSettle.afterimageAlpha < 0.88);
-
-    const sDone = computeTwistState(STARSTEP_TIMING.twistTotalSec);
-    assert.equal(sDone.finished, true);
-    assert.equal(sDone.angle, Math.PI / 2);
-    assert.equal(sDone.afterimageAlpha, 0);
-  });
-
-  it("provides non-spoiling visual assist that escalates on idle timeout or misses", () => {
-    assert.deepEqual(computeAssistState({ isFirstEver: false, idleSec: 0, consecutiveMisses: 0 }), {
-      showPulseHint: false,
-      showHandGuide: false
-    });
-    assert.deepEqual(computeAssistState({ isFirstEver: false, idleSec: 2.8, consecutiveMisses: 0 }), {
-      showPulseHint: true,
-      showHandGuide: false
-    });
-    assert.deepEqual(computeAssistState({ isFirstEver: false, idleSec: 4.5, consecutiveMisses: 0 }), {
-      showPulseHint: true,
-      showHandGuide: true
-    });
-    assert.deepEqual(computeAssistState({ isFirstEver: false, idleSec: 0, consecutiveMisses: 1 }), {
-      showPulseHint: true,
-      showHandGuide: false
-    });
-    assert.deepEqual(computeAssistState({ isFirstEver: false, idleSec: 0, consecutiveMisses: 2 }), {
-      showPulseHint: true,
-      showHandGuide: true
-    });
-    assert.deepEqual(computeAssistState({ isFirstEver: true, idleSec: 0, consecutiveMisses: 0 }), {
-      showPulseHint: true,
-      showHandGuide: true
-    });
-  });
-
-  it("computes normalized step-average reaction time across the whole round", () => {
-    const avg = computeRoundReactionMs([2400, 700, 700], { targetMs: 1500 });
-    assert.equal(avg, 1267);
-    const clamped = computeRoundReactionMs([20000, 600], { targetMs: 1500 });
-    assert.equal(clamped, 2175);
-  });
-
-  it("places clockwise twist arrow head pointing along the clockwise tangent", () => {
-    const endAngle = Math.PI * 0.45;
-    const arrow = computeClockwiseArrowHead(0, 0, 48, endAngle, 16);
-    const baseMidX = (arrow.left.x + arrow.right.x) / 2;
-    const baseMidY = (arrow.left.y + arrow.right.y) / 2;
-    const dirX = arrow.tip.x - baseMidX;
-    const dirY = arrow.tip.y - baseMidY;
-    // 時計回り接線 (-sin(theta), cos(theta)) は endAngle=0.45*PI で左向き (-X)
-    const cwTanX = -Math.sin(endAngle);
-    const cwTanY = Math.cos(endAngle);
-    const dot = dirX * cwTanX + dirY * cwTanY;
-    assert.ok(dot > 0, "Arrow tip should align with clockwise tangent");
-    assert.ok(dirX < 0, "At +0.45*PI, clockwise tangent must point left (-X)");
-  });
-});
 
 describe("StarStepGame Transitions & Assist Integration", () => {
   it("runs Watch -> GO! -> Play transitions, handles early taps gently, and retains 90 deg Twist landmark", () => {
@@ -280,6 +140,197 @@ describe("StarStepGame Transitions & Assist Integration", () => {
       }
       assert.equal(game.phase, "go");
       assert.equal(game.boardAngle, Math.PI / 2);
+
+      game.destroy();
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCaf;
+    }
+  });
+
+  it("runs Watch -> twistPreview -> twist -> go transitions, guards early taps in twistPreview, and triggers clearRound constellation FX", () => {
+    const prevWindow = globalThis.window;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCaf = globalThis.cancelAnimationFrame;
+
+    globalThis.window = {
+      devicePixelRatio: 1,
+      addEventListener: () => {},
+      removeEventListener: () => {}
+    };
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+
+    try {
+      const storeMap = new Map();
+      const storage = new StorageManager({
+        getItem: (k) => storeMap.get(k) ?? null,
+        setItem: (k, v) => storeMap.set(k, v)
+      });
+      storage.getActiveProfile().games.starStep.plays = 1;
+
+      const canvas = createMockCanvas();
+      const ctx = canvas.getContext("2d");
+      const synth = createMockSynth();
+      const game = new StarStepGame(canvas, { storage, synth });
+      game._startRound();
+
+      // Twist あり設定で Watch を完走 -> twistPreview へ遷移（playTwistWhoosh はまだ鳴らない）
+      game.round = 1;
+      game.willTwist = true;
+      game.playSequence = transformSequence(game.sequence, game.params.gridSize, 1);
+
+      const beatSec = game.params.beatIntervalMs / 1000;
+      const totalWatchSec = (game.sequence.length + 1) * beatSec + 0.02;
+      for (let t = 0; t < totalWatchSec; t += 0.05) {
+        game._update(0.05);
+      }
+      assert.equal(game.phase, "twistPreview");
+      assert.ok(synth.calls.includes("rotate"));
+      assert.equal(synth.calls.includes("twist"), false);
+
+      // twistPreview 中の早期タップは無罰則・優しいフィードバックのみ
+      canvas.dispatchPointerDown(195, 350);
+      assert.equal(game.sessionAttempts, 0);
+      assert.ok(game.earlyTapTimer > 0);
+
+      // twistPreview 後半で溜め角が負になり、モックCanvas描画がエラーなく通ること
+      for (let t = 0; t < 0.55; t += 0.05) {
+        game._update(0.05);
+      }
+      assert.equal(game.phase, "twistPreview");
+      assert.ok(game.boardAngle < 0);
+      game._render(ctx, 390, 700, 1200);
+
+      // twistPreview 完了で twist へ遷移し playTwistWhoosh が鳴る
+      for (let t = 0; t < 0.25; t += 0.05) {
+        game._update(0.05);
+      }
+      assert.equal(game.phase, "twist");
+      assert.ok(synth.calls.includes("twist"));
+      game._render(ctx, 390, 700, 1500);
+
+      // twist 完了 -> go -> play
+      for (let t = 0; t < STARSTEP_TIMING.twistTotalSec + 0.02; t += 0.05) {
+        game._update(0.05);
+      }
+      assert.equal(game.phase, "go");
+      assert.equal(game.boardAngle, Math.PI / 2);
+
+      for (let t = 0; t < STARSTEP_TIMING.goTransitionSec + 0.02; t += 0.05) {
+        game._update(0.05);
+      }
+      assert.equal(game.phase, "play");
+
+      // 全ステップを順番にタップして clearRound へ遷移 -> 星座完成スター爆発＋虹色描画確認
+      const ringsBeforeLast = game.fx.rings.length;
+      const particlesBeforeLast = game.fx.particles.length;
+      for (const cell of game.playSequence) {
+        const pos = game._cellCenter(cell, 0);
+        canvas.dispatchPointerDown(pos.x, pos.y);
+      }
+      assert.equal(game.phase, "clearRound");
+      assert.ok(synth.calls.includes("roundClear"));
+      assert.ok(game.fx.particles.length >= particlesBeforeLast + 26);
+      assert.ok(game.fx.rings.length >= ringsBeforeLast + game.playSequence.length + 2);
+      assert.ok(game.fx.floaters.some((f) => f.text === "🌟"));
+
+      // モックCanvasで clearRound の虹色オーラ線・スパーク描画が例外なく実行できること
+      game._render(ctx, 390, 700, 2200);
+
+      // 0.75秒時点ではまだ clearRound（clearRoundSec = 1.05）を維持し、順次スパークが発火
+      for (let t = 0; t < 0.75; t += 0.05) {
+        game._update(0.05);
+      }
+      assert.equal(game.phase, "clearRound");
+      assert.ok(game.clearSparkQueue.every((s) => s.fired));
+      game._render(ctx, 390, 700, 2950);
+
+      // 1.05s 経過で次ラウンド（watch）へ遷移
+      for (let t = 0; t < 0.35; t += 0.05) {
+        game._update(0.05);
+      }
+      assert.equal(game.round, 2);
+      assert.equal(game.phase, "watch");
+
+      game.destroy();
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCaf;
+    }
+  });
+
+  it("renders beat-sync at high DDA (hintPulse=0), differentiates PERFECT/GOOD, and renders all 4 Lumi moods on mock ctx", () => {
+    const prevWindow = globalThis.window;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCaf = globalThis.cancelAnimationFrame;
+
+    globalThis.window = {
+      devicePixelRatio: 1,
+      addEventListener: () => {},
+      removeEventListener: () => {}
+    };
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+
+    try {
+      const storeMap = new Map();
+      const storage = new StorageManager({
+        getItem: (k) => storeMap.get(k) ?? null,
+        setItem: (k, v) => storeMap.set(k, v)
+      });
+      storage.getActiveProfile().games.starStep.skill = 10.0;
+      storage.getActiveProfile().games.starStep.plays = 5;
+
+      const canvas = createMockCanvas();
+      const ctx = canvas.getContext("2d");
+      const synth = createMockSynth();
+      const game = new StarStepGame(canvas, { storage, synth });
+      game._startRound();
+      assert.equal(game.params.hintPulse, 0);
+
+      // Play遷移後、skill=10.0 (hintPulse=0) でも beatSync が拍位相・ジャスト帯を同期更新する
+      game.phase = "play";
+      game.beatClock = 0.05;
+      game._update(0.01);
+      assert.equal(game.fx.beatSyncActive, true);
+      assert.equal(game.fx.beatSyncInWindow, true);
+
+      game.beatClock = 0.5;
+      game._update(0.01);
+      assert.equal(game.fx.beatSyncActive, true);
+      assert.equal(game.fx.beatSyncInWindow, false);
+
+      // 全コンボ帯 (0, 3, 6) とミス状態でモックctx (quadraticCurveTo/strokeRect無し) 描画が例外なく通ること
+      for (const [combo, missT] of [[0, 0], [3, 0], [6, 0], [0, 0.5]]) {
+        game.combo = combo;
+        game.lumiMissTimer = missT;
+        game.lumi.bounceBackT = missT > 0 ? 0.8 : 0;
+        game._render(ctx, 390, 700, 1000 + combo * 100);
+      }
+
+      // GOOD vs PERFECT 視覚差別化
+      game.combo = 0;
+      game.lumiMissTimer = 0;
+      game.playIndex = 0;
+      game.beatClock = 0.5; // GOOD
+      const p0 = game._cellCenter(game.playSequence[0], 0);
+      const ringsBeforeGood = game.fx.rings.length;
+      canvas.dispatchPointerDown(p0.x, p0.y);
+      assert.equal(game.fx.rings.length - ringsBeforeGood, 1);
+      assert.equal(game.fx.vignettePulseAlpha, 0);
+      assert.ok(game.fx.floaters.some((f) => f.text === "✦ いいね"));
+
+      // 次のステップは PERFECT タイミング
+      game.beatClock = 0.02;
+      const p1 = game._cellCenter(game.playSequence[1], 0);
+      const ringsBeforePerf = game.fx.rings.length;
+      canvas.dispatchPointerDown(p1.x, p1.y);
+      assert.equal(game.fx.rings.length - ringsBeforePerf, 2);
+      assert.ok(game.fx.vignettePulseAlpha > 0);
+      assert.ok(game.fx.floaters.some((f) => f.text.includes("👑★")));
 
       game.destroy();
     } finally {

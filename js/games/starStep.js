@@ -4,6 +4,7 @@
  */
 import { GameLoop } from "../core/gameLoop.js";
 import { JuiceFX, drawMiniStar } from "../core/particles.js";
+import { renderLumiCharacter } from "../core/lumiRenderer.js";
 import { getStarStepParams } from "../core/dda.js";
 import {
   STARSTEP_TIMING,
@@ -11,13 +12,21 @@ import {
   transformSequence,
   evaluateStarTap,
   getWatchStateAtBeat,
+  computeTwistPreviewState,
   computeTwistState,
   computeAssistState,
   computeRoundReactionMs,
-  computeClockwiseArrowHead
+  computeClockwiseArrowHead,
+  computeConstellationCentroid,
+  samplePolylinePoint
 } from "./starStepLogic.js";
 
 const TOTAL_ROUNDS = 5;
+const RAINBOW_PALETTE = ["#fde047", "#38bdf8", "#f472b6", "#34d399", "#a78bfa"];
+const STAR_ALPHA_PALETTE = Array.from(
+  { length: 10 },
+  (_, i) => `rgba(226, 232, 240, ${(0.25 + (i / 9) * 0.55).toFixed(2)})`
+);
 
 export class StarStepGame {
   constructor(canvas, { storage, synth, onProgress, onComplete }) {
@@ -29,6 +38,9 @@ export class StarStepGame {
 
     this.fx = new JuiceFX();
     this.bgStars = this._createBgStars(55);
+    this._bgCanvas = null;
+    this._bgCtx = null;
+    this._bgCacheKey = "";
     this.destroyed = false;
     this._layoutInitialized = false;
 
@@ -39,7 +51,7 @@ export class StarStepGame {
     this.bestCombo = 0;
     this.starsEarned = 0;
 
-    // フェーズ: "watch" | "twist" | "go" | "play" | "clearRound" | "done"
+    // フェーズ: "watch" | "twistPreview" | "twist" | "go" | "play" | "clearRound" | "done"
     this.phase = "watch";
     this.phaseTimer = 0;
 
@@ -56,7 +68,10 @@ export class StarStepGame {
     // 盤面回転アニメーション（DDA高レベル時）
     this.willTwist = false;
     this.boardAngle = 0;
+    this._twistEntryAngle = 0;
+    this.twistPreviewState = computeTwistPreviewState(0);
     this.twistState = computeTwistState(0);
+    this.clearSparkQueue = [];
 
     // ルミ（主人公）アニメーション状態
     this.lumi = {
@@ -70,13 +85,15 @@ export class StarStepGame {
 
     // 視覚誘導・無操作救済・早期タップフィードバック
     this.isFirstEverStep = false;
+    this.isFirstEverRound = false;
     this.idleTimer = 0;
     this.consecutiveMisses = 0;
     this.safetyTriggered = false;
     this.assistState = { showPulseHint: false, showHandGuide: false };
     this.hintCell = null;
     this.earlyTapTimer = 0;
-    this.padFlash = new Map(); // key -> { color, alpha }
+    this.lumiMissTimer = 0;
+    this.padFlash = Array.from({ length: 16 }, () => ({ color: "#38bdf8", alpha: 0 }));
 
     // レイアウト計算値
     this.gridOriginX = 0;
@@ -110,28 +127,43 @@ export class StarStepGame {
   }
 
   _computeLayout(w, h) {
+    const safeW = Math.max(120, Number.isFinite(w) && w > 0 ? w : 360);
+    const safeH = Math.max(120, Number.isFinite(h) && h > 0 ? h : 600);
     const gridN = this.params.gridSize;
-    // 盤面プレート＋太陽ランドマーク突起が回転時も収まる安全マージンを確保
-    const usableW = w - 56;
-    const isCompactH = h < 420;
-    const usableH = h - (isCompactH ? 112 : 150);
-    const minSide = isCompactH ? 150 : 200;
+    // 盤面プレート＋太陽ランドマーク突起＋待機ルミが収まる安全マージンを確保
+    const usableW = Math.max(64, safeW - (safeW < 260 ? 24 : 56));
+    const isCompactH = safeH < 420;
+    const headerReserve = isCompactH ? (safeH < 260 ? Math.round(safeH * 0.28) : 104) : 176;
+    const usableH = Math.max(64, safeH - headerReserve);
+    const targetMin = isCompactH ? 184 : 200;
+    const maxFit = Math.max(48, Math.min(usableW, usableH));
+    const minSide = Math.min(targetMin, maxFit);
     const side = Math.max(minSide, Math.min(usableW, usableH, 360));
     this.gridTotalSize = side;
     this.cellStep = side / gridN;
-    this.padRadius = Math.max(isCompactH ? 20 : 26, Math.min(44, this.cellStep * 0.37));
-    this.gridOriginX = (w - side) / 2;
+    const maxPadR = Math.max(10, this.cellStep * 0.37);
+    const minPadR = Math.min(isCompactH ? 22 : 26, maxPadR);
+    this.padRadius = Math.max(minPadR, Math.min(44, maxPadR));
+    this.gridOriginX = (safeW - side) / 2;
+    const compactFloor = safeH < 260 ? Math.max(16, Math.round((safeH - side) * 0.5)) : 66;
     this.gridOriginY = isCompactH
-      ? Math.max(66, (h - side) / 2 + 12)
-      : (h - side) / 2 + 18;
+      ? Math.max(compactFloor, Math.min(safeH - side - 4, (safeH - side) / 2 + 12))
+      : Math.max(104, (safeH - side) / 2 + 26);
 
-    this._syncLumiForResize(w);
+    this._syncLumiForResize(safeW);
   }
 
   _getWaitPerch(w = this.loop ? this.loop.width : this.canvas.clientWidth || 360) {
+    const h = this.loop ? this.loop.height : this.canvas.clientHeight || 600;
+    if (h < 420 && this.gridOriginX >= 72) {
+      return {
+        x: Math.max(36, this.gridOriginX - 48),
+        y: this.gridOriginY + this.gridTotalSize * 0.35
+      };
+    }
     return {
       x: w / 2,
-      y: Math.max(54, this.gridOriginY - 38)
+      y: Math.max(72, this.gridOriginY - 58)
     };
   }
 
@@ -155,7 +187,7 @@ export class StarStepGame {
       }
       return this._getWaitPerch(w);
     }
-    if (this.phase === "twist" && this.sequence.length > 0) {
+    if ((this.phase === "twist" || this.phase === "twistPreview") && this.sequence.length > 0) {
       const pos = this._cellCenter(this.sequence[this.sequence.length - 1], 0);
       return { x: pos.x, y: pos.y - 6 };
     }
@@ -230,7 +262,24 @@ export class StarStepGame {
   destroy() {
     this.destroyed = true;
     this.canvas.removeEventListener("pointerdown", this._onPointerDown);
+    this._bgCanvas = null;
+    this._bgCtx = null;
     this.loop.destroy();
+  }
+
+  _setPadFlash(r, c, color, alpha) {
+    const idx = r * this.params.gridSize + c;
+    const slot = this.padFlash[idx];
+    if (slot) {
+      slot.color = color;
+      slot.alpha = alpha;
+    }
+  }
+
+  _clearPadFlashes() {
+    for (let i = 0; i < this.padFlash.length; i++) {
+      this.padFlash[i].alpha = 0;
+    }
   }
 
   _startRound() {
@@ -254,7 +303,10 @@ export class StarStepGame {
     this.watchIndex = -1;
     this.playIndex = 0;
     this.boardAngle = 0;
+    this._twistEntryAngle = 0;
+    this.twistPreviewState = computeTwistPreviewState(0);
     this.twistState = computeTwistState(0);
+    this.clearSparkQueue = [];
 
     // ビートクロックをラウンド開始で拍境界にリセット
     this.beatClock = 0;
@@ -262,13 +314,15 @@ export class StarStepGame {
 
     this.stepReactionTimes = [];
     this.isFirstEverStep = isFirstEver;
+    this.isFirstEverRound = isFirstEver;
     this.idleTimer = 0;
     this.consecutiveMisses = 0;
     this.safetyTriggered = false;
     this.assistState = computeAssistState({ isFirstEver: this.isFirstEverStep });
     this.hintCell = null;
     this.earlyTapTimer = 0;
-    this.padFlash.clear();
+    this.lumiMissTimer = 0;
+    this._clearPadFlashes();
 
     const wait = this._getWaitPerch();
     this.lumi.x = wait.x;
@@ -325,8 +379,11 @@ export class StarStepGame {
     if (this.destroyed) return;
     this.fx.update(dt);
 
-    // ビートクロック進行（Watch・Twist・Go・Playを通して同一拍位相を維持）
-    const beatSec = this.params.beatIntervalMs / 1000;
+    // ビートクロック進行（Watch・Twist・Go・Playを通して同一拍位相を維持。完全初回Round 0は1.2倍スロー）
+    const effectiveBeatMs = this.isFirstEverRound
+      ? Math.round(this.params.beatIntervalMs * 1.2)
+      : this.params.beatIntervalMs;
+    const beatSec = effectiveBeatMs / 1000;
     this.beatClock += dt / beatSec;
     const beatNum = Math.floor(this.beatClock);
     if (beatNum !== this.lastBeatCount) {
@@ -335,15 +392,26 @@ export class StarStepGame {
         this.synth.playBeatTick(beatNum % 2 === 0);
       }
     }
+    const beatFrac = ((this.beatClock % 1) + 1) % 1;
+    const distToBeat = Math.min(beatFrac, 1 - beatFrac);
+    const beatActive = this.phase === "watch" || this.phase === "go" || this.phase === "play";
+    this.fx.setBeatSync(beatFrac, {
+      active: beatActive,
+      inWindow: this.phase === "play" && distToBeat <= 0.26
+    });
 
-    // パッド発光減衰
-    for (const [k, v] of this.padFlash.entries()) {
-      v.alpha -= dt * 2.2;
-      if (v.alpha <= 0) this.padFlash.delete(k);
+    // パッド発光減衰（1D固定長配列でMap/文字列生成をゼロ化）
+    for (let i = 0; i < this.padFlash.length; i++) {
+      if (this.padFlash[i].alpha > 0) {
+        this.padFlash[i].alpha = Math.max(0, this.padFlash[i].alpha - dt * 2.2);
+      }
     }
 
     if (this.earlyTapTimer > 0) {
       this.earlyTapTimer = Math.max(0, this.earlyTapTimer - dt);
+    }
+    if (this.lumiMissTimer > 0) {
+      this.lumiMissTimer = Math.max(0, this.lumiMissTimer - dt);
     }
 
     // ルミのジャンプ補間
@@ -354,6 +422,12 @@ export class StarStepGame {
       this.lumi.x = this.lumi.fromX + (this.lumi.toX - this.lumi.fromX) * ease;
       const arc = Math.sin(t * Math.PI) * 34;
       this.lumi.y = this.lumi.fromY + (this.lumi.toY - this.lumi.fromY) * ease - arc;
+      this.fx.emitTrail("lumi", this.lumi.x, this.lumi.y, {
+        color: "#fde047",
+        width: 11,
+        life: 0.24,
+        spark: true
+      });
       if (t < 0.5) {
         this.lumi.scaleX = 0.88;
         this.lumi.scaleY = 1.15;
@@ -383,7 +457,7 @@ export class StarStepGame {
         this.watchIndex = watchState.cueIndex;
         const cell = this.sequence[this.watchIndex];
         const pos = this._cellCenter(cell, 0);
-        this.padFlash.set(`${cell.r},${cell.c}`, { color: "#38bdf8", alpha: 1 });
+        this._setPadFlash(cell.r, cell.c, "#38bdf8", 1);
         this.fx.ring(pos.x, pos.y, {
           color: "#38bdf8",
           startR: this.padRadius * 0.7,
@@ -396,23 +470,41 @@ export class StarStepGame {
 
       if (watchState.finished) {
         if (this.willTwist) {
-          this.phase = "twist";
+          this.phase = "twistPreview";
           this.phaseTimer = 0;
-          this.twistState = computeTwistState(0);
+          this.twistPreviewState = computeTwistPreviewState(0);
+          this.boardAngle = 0;
+          this._twistEntryAngle = 0;
           const wait = this._getWaitPerch();
           this._hopLumiTo(wait.x, wait.y);
-          this.synth.playTwistWhoosh();
+          this.synth.playRotate?.();
         } else {
           this._enterGoPhase();
         }
       }
+    } else if (this.phase === "twistPreview") {
+      this.twistPreviewState = computeTwistPreviewState(this.phaseTimer);
+      this.boardAngle = this.twistPreviewState.windupAngle;
+
+      if (this.twistPreviewState.finished) {
+        this._twistEntryAngle = this.boardAngle;
+        this.phase = "twist";
+        this.phaseTimer = 0;
+        this.twistState = computeTwistState(0);
+        this.synth.playTwistWhoosh();
+      }
     } else if (this.phase === "twist") {
       this.twistState = computeTwistState(this.phaseTimer);
-      this.boardAngle = this.twistState.angle;
+      if (this.twistState.stage === "anticipation") {
+        this.boardAngle = this._twistEntryAngle * (1 - this.twistState.stageProgress);
+      } else {
+        this.boardAngle = this.twistState.angle;
+      }
 
       if (this.twistState.finished) {
         // 回転後もランドマーク（90°右位置）を保持したままGO!→Playへ進む
         this.boardAngle = Math.PI / 2;
+        this._twistEntryAngle = 0;
         this._enterGoPhase();
       }
     } else if (this.phase === "go") {
@@ -443,7 +535,36 @@ export class StarStepGame {
         ? this.playSequence[this.playIndex]
         : null;
     } else if (this.phase === "clearRound") {
-      if (this.phaseTimer >= 0.72) {
+      for (const item of this.clearSparkQueue) {
+        if (!item.fired && this.phaseTimer >= item.triggerAt) {
+          item.fired = true;
+          const pos = this._cellCenter(item.cell, 0);
+          const color = RAINBOW_PALETTE[item.idx % RAINBOW_PALETTE.length];
+          this._setPadFlash(item.cell.r, item.cell.c, color, 0.95);
+          this.fx.burst(pos.x, pos.y, {
+            count: 8,
+            colors: [color, "#ffffff", "#fde047"],
+            speed: 155,
+            size: 4.5,
+            gravity: 55
+          });
+          this.fx.ring(pos.x, pos.y, {
+            color,
+            startR: this.padRadius * 0.45,
+            endR: this.padRadius * 1.85,
+            lineWidth: 3.5,
+            life: 0.4
+          });
+        }
+      }
+
+      // クリア中はルミが喜び小ジャンプを繰り返す
+      if (this.lumi.jumpT >= 1 && this.phaseTimer < STARSTEP_TIMING.clearRoundSec - 0.18 && this.playSequence.length > 0) {
+        const lastPos = this._cellCenter(this.playSequence[this.playSequence.length - 1], 0);
+        this._hopLumiTo(lastPos.x, lastPos.y);
+      }
+
+      if (this.phaseTimer >= STARSTEP_TIMING.clearRoundSec) {
         this.round += 1;
         if (this.round >= TOTAL_ROUNDS) {
           this.phase = "done";
@@ -455,17 +576,89 @@ export class StarStepGame {
     }
   }
 
+  _triggerConstellationCompleteFX() {
+    const seq = this.playSequence;
+
+    // (a) つないだ全星パッドへ色相をずらした虹色パレットでリング＆バーストを発火
+    seq.forEach((cell, idx) => {
+      const pos = this._cellCenter(cell, 0);
+      const shifted = RAINBOW_PALETTE.map((_, k) => RAINBOW_PALETTE[(idx + k) % RAINBOW_PALETTE.length]);
+      const primary = RAINBOW_PALETTE[idx % RAINBOW_PALETTE.length];
+      this._setPadFlash(cell.r, cell.c, primary, 1);
+      this.fx.ring(pos.x, pos.y, {
+        color: primary,
+        startR: this.padRadius * 0.55,
+        endR: this.padRadius * 2.15,
+        lineWidth: 4,
+        life: 0.52
+      });
+      this.fx.burst(pos.x, pos.y, {
+        count: 9,
+        colors: shifted,
+        speed: 175,
+        size: 5,
+        gravity: 75
+      });
+    });
+
+    // (b) 星座重心のスクリーン座標へ大きめのスター爆発＋紙吹雪＋二重波紋リング＋🌟を発火
+    const centroidCell = computeConstellationCentroid(seq);
+    const cPos = this._cellCenter(centroidCell, 0);
+    this.fx.burst(cPos.x, cPos.y, {
+      count: 26,
+      colors: RAINBOW_PALETTE,
+      speed: 260,
+      size: 6.5,
+      gravity: 65
+    });
+    this.fx.confetti(cPos.x, cPos.y, {
+      count: 30,
+      spreadX: 240,
+      colors: RAINBOW_PALETTE
+    });
+    this.fx.pulseVignette("#fde047", 0.28);
+    this.fx.ring(cPos.x, cPos.y, {
+      color: "#fde047",
+      startR: 14,
+      endR: this.gridTotalSize * 0.68,
+      lineWidth: 6,
+      life: 0.65
+    });
+    this.fx.ring(cPos.x, cPos.y, {
+      color: "#f472b6",
+      startR: 8,
+      endR: this.gridTotalSize * 0.48,
+      lineWidth: 4.5,
+      life: 0.52
+    });
+    this.fx.floatSymbol(cPos.x, cPos.y - 24, "🌟", "#fde047", 1.45);
+    this.fx.flash("#fde047", 0.16);
+
+    // (c) 全ステップ順に0.06s刻みで星連鎖スパークを遅延発火
+    this.clearSparkQueue = seq.map((cell, idx) => ({
+      cell,
+      idx,
+      triggerAt: 0.06 * (idx + 1),
+      fired: false
+    }));
+
+    this.synth.playRoundClear?.();
+  }
+
   _handlePointerDown(e) {
     if (this.destroyed || this.phase === "done") return;
+    if (this.loop && (this.loop.width <= 0 || this.loop.height <= 0)) return;
+    if (!Number.isFinite(e?.clientX) || !Number.isFinite(e?.clientY)) return;
+    const rect = this.canvas?.getBoundingClientRect?.();
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return;
     e.preventDefault();
     this.synth.unlock();
 
-    const rect = this.canvas.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
 
-    // Watch / Twist / GO! 中の早期タップにも非言語の優しいフィードバックを返す
-    if (this.phase === "watch" || this.phase === "twist" || this.phase === "go") {
+    // Watch / TwistPreview / Twist / GO! 中の早期タップにも非言語の優しいフィードバックを返す
+    if (this.phase === "watch" || this.phase === "twistPreview" || this.phase === "twist" || this.phase === "go") {
       this.earlyTapTimer = STARSTEP_TIMING.earlyTapFeedbackSec;
       this.lumi.bounceBackT = 0.65;
       this.fx.ring(px, py, {
@@ -475,7 +668,8 @@ export class StarStepGame {
         lineWidth: 3,
         life: 0.35
       });
-      this.fx.floatSymbol(px, py - 18, this.phase === "twist" ? "↻" : "👀", "#c4b5fd", 0.95);
+      const sym = (this.phase === "twist" || this.phase === "twistPreview") ? "↻" : "👀";
+      this.fx.floatSymbol(px, py - 18, sym, "#c4b5fd", 0.95);
       return;
     }
 
@@ -510,6 +704,7 @@ export class StarStepGame {
       this.sessionHits += 1;
       this.combo += 1;
       this.bestCombo = Math.max(this.bestCombo, this.combo);
+      this.fx.setCombo(this.combo);
 
       this.stepReactionTimes.push(stepElapsedMs);
       this.isFirstEverStep = false;
@@ -518,32 +713,71 @@ export class StarStepGame {
       this.safetyTriggered = false;
       this.hintCell = null;
       this.assistState = { showPulseHint: false, showHandGuide: false };
+      this.lumiMissTimer = 0;
 
       this._hopLumiTo(pos.x, pos.y);
 
       const isPerfect = result.grade === "perfect";
-      this.padFlash.set(`${tapped.r},${tapped.c}`, {
-        color: isPerfect ? "#fde047" : "#34d399",
-        alpha: 1
-      });
-
-      this.fx.burst(pos.x, pos.y, {
-        count: isPerfect ? 18 : 11,
-        colors: isPerfect ? ["#fde047", "#38bdf8", "#f472b6"] : ["#34d399", "#7dd3fc"],
-        speed: isPerfect ? 220 : 165
-      });
-      this.fx.ring(pos.x, pos.y, {
-        color: isPerfect ? "#fde047" : "#34d399",
-        startR: this.padRadius * 0.6,
-        endR: this.padRadius * (isPerfect ? 2.1 : 1.6)
-      });
-      this.fx.floatSymbol(pos.x, pos.y - 26, isPerfect ? "★" : "✦", isPerfect ? "#fde047" : "#6ee7b7", isPerfect ? 1.25 : 1);
+      this._setPadFlash(tapped.r, tapped.c, isPerfect ? "#fde047" : "#34d399", 1);
 
       if (isPerfect) {
+        this.fx.burst(pos.x, pos.y, {
+          count: 22,
+          colors: ["#fde047", "#ffffff", "#38bdf8", "#f472b6"],
+          speed: 245,
+          size: 6
+        });
+        // 二重衝撃波リング（ゴールド内輪＋ホワイト外輪）
+        this.fx.ring(pos.x, pos.y, {
+          color: "#fde047",
+          startR: this.padRadius * 0.55,
+          endR: this.padRadius * 2.15,
+          lineWidth: 5.5,
+          life: 0.42
+        });
+        this.fx.ring(pos.x, pos.y, {
+          color: "#ffffff",
+          startR: this.padRadius * 0.85,
+          endR: this.padRadius * 2.75,
+          lineWidth: 3.2,
+          life: 0.52
+        });
+        this.fx.pulseVignette("#fde047", 0.28);
+        this.fx.floatSymbol(
+          pos.x,
+          pos.y - 28,
+          this.combo >= 2 ? `👑★×${this.combo}` : "👑★",
+          "#fde047",
+          1.32
+        );
+        if (this.combo >= 3) {
+          this.fx.confetti(pos.x, pos.y, {
+            count: 10,
+            spreadX: 150,
+            vyMin: -200,
+            vyMax: -90,
+            life: 0.85
+          });
+        }
         this.loop.triggerHitStop(0.035);
+      } else {
+        this.fx.burst(pos.x, pos.y, {
+          count: 9,
+          colors: ["#34d399", "#7dd3fc"],
+          speed: 145,
+          size: 4.5
+        });
+        this.fx.ring(pos.x, pos.y, {
+          color: "#34d399",
+          startR: this.padRadius * 0.55,
+          endR: this.padRadius * 1.55,
+          lineWidth: 3.5,
+          life: 0.36
+        });
+        this.fx.floatSymbol(pos.x, pos.y - 24, "✦ いいね", "#6ee7b7", 0.86);
       }
 
-      this.synth.playHop(this.playIndex, isPerfect);
+      this.synth.playHop(this.playIndex, isPerfect, this.combo);
 
       this.playIndex += 1;
       this.stepStartTime = performance.now();
@@ -558,7 +792,7 @@ export class StarStepGame {
           targetMs: this.params.targetReactionMs
         });
         this.starsEarned += 1;
-        this.fx.flash("#fde047", 0.14);
+        this._triggerConstellationCompleteFX();
         this.phase = "clearRound";
         this.phaseTimer = 0;
         this._emitProgress();
@@ -568,8 +802,10 @@ export class StarStepGame {
     } else {
       // 優しいミス演出（罰せず、正解セルを光らせて段階的に誘導）
       this.combo = 0;
+      this.fx.setCombo(0);
       this.consecutiveMisses += 1;
       this.lumi.bounceBackT = 1;
+      this.lumiMissTimer = 0.72;
       const ddaRes = this.storage.recordAttempt("starStep", {
         success: false,
         reactionMs: stepElapsedMs,
@@ -585,7 +821,7 @@ export class StarStepGame {
         }
       }
 
-      this.padFlash.set(`${tapped.r},${tapped.c}`, { color: "#fb7185", alpha: 0.7 });
+      this._setPadFlash(tapped.r, tapped.c, "#fb7185", 0.7);
       this.fx.shake(4, 0.14);
       this.synth.playGentleMiss();
 
@@ -616,22 +852,53 @@ export class StarStepGame {
     }
   }
 
+  _renderBackground(ctx, w, h) {
+    const dpr = this.loop?.dpr || 1;
+    const key = `${w}:${h}:${dpr}`;
+    if (this._bgCacheKey !== key || !this._bgCanvas) {
+      if (typeof document !== "undefined" && typeof document.createElement === "function") {
+        const c = document.createElement("canvas");
+        const octx = c?.getContext?.("2d");
+        if (octx) {
+          c.width = Math.max(1, Math.round(w * dpr));
+          c.height = Math.max(1, Math.round(h * dpr));
+          octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          const grad = octx.createLinearGradient(0, 0, 0, h);
+          grad.addColorStop(0, "#090d24");
+          grad.addColorStop(1, "#141d46");
+          octx.fillStyle = grad;
+          octx.fillRect(0, 0, w, h);
+          this._bgCanvas = c;
+          this._bgCtx = octx;
+          this._bgCacheKey = key;
+        }
+      }
+    }
+    if (this._bgCanvas) {
+      ctx.drawImage(this._bgCanvas, 0, 0, w, h);
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, "#090d24");
+      grad.addColorStop(1, "#141d46");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
+
   _render(ctx, w, h, now) {
-    // 深宇宙背景
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, "#090d24");
-    grad.addColorStop(1, "#141d46");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+    // 深宇宙背景（オフスクリーンキャッシュ）
+    this._renderBackground(ctx, w, h);
 
     ctx.save();
     this.fx.applyShake(ctx);
 
-    // 瞬く背景星
+    // 瞬く背景星（10段階固定パレットで毎フレーム文字列生成を回避）
     const tSec = now / 1000;
-    for (const s of this.bgStars) {
-      const alpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(tSec * s.speed + s.phase));
-      ctx.fillStyle = `rgba(226, 232, 240, ${alpha.toFixed(2)})`;
+    for (let i = 0; i < this.bgStars.length; i++) {
+      const s = this.bgStars[i];
+      const norm = 0.5 + 0.5 * Math.sin(tSec * s.speed + s.phase);
+      const palIdx = Math.min(9, Math.max(0, Math.round(norm * 9)));
+      ctx.fillStyle = STAR_ALPHA_PALETTE[palIdx];
       ctx.beginPath();
       ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
       ctx.fill();
@@ -661,14 +928,19 @@ export class StarStepGame {
 
     // 盤面上の星座ライン・星パッド描画
     const gridN = this.params.gridSize;
-    const activeAngle = this.phase === "twist" ? this.boardAngle : 0;
+    const activeAngle = (this.phase === "twist" || this.phase === "twistPreview") ? this.boardAngle : 0;
 
-    this._renderConstellationLines(ctx, activeAngle);
+    this._renderConstellationLines(ctx, activeAngle, tSec);
 
     for (let r = 0; r < gridN; r++) {
       for (let c = 0; c < gridN; c++) {
         this._renderPad(ctx, r, c, pulse, tSec, activeAngle);
       }
+    }
+
+    // 回転ツイスト前の「くるっと回るよ！」予兆プレビュー
+    if (this.phase === "twistPreview") {
+      this._renderTwistPreviewOverlay(ctx, centerX, centerY, tSec);
     }
 
     // 回転ツイスト中の大きな時計回り回転アーク＋正しい接線矢印
@@ -725,60 +997,72 @@ export class StarStepGame {
     ctx.fillStyle = "rgba(15, 23, 56, 0.78)";
     ctx.fill();
 
-    // 状態に応じた外枠発光
+    // 状態に応じた外枠発光（2パス通常描画でshadowBlur撤廃）
+    let borderStroke = "";
+    let borderWidth = 3;
+    let glowWidth = 0;
+    let glowAlpha = 0;
     if (this.phase === "go") {
       const gt = Math.min(1, this.phaseTimer / STARSTEP_TIMING.goTransitionSec);
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 5;
-      ctx.shadowColor = "rgba(56, 189, 248, 0.85)";
-      ctx.shadowBlur = 18 * (1 - gt * 0.4);
+      borderStroke = "#38bdf8";
+      borderWidth = 5;
+      glowWidth = 11 * (1 - gt * 0.35);
+      glowAlpha = 0.28;
+    } else if (this.phase === "twistPreview") {
+      const glow = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(tSec * 14));
+      borderStroke = `rgba(253, 224, 71, ${(0.45 + 0.35 * glow).toFixed(2)})`;
+      borderWidth = 4;
+      glowWidth = 9;
+      glowAlpha = 0.22;
     } else if (this.phase === "twist") {
-      ctx.strokeStyle = `rgba(253, 224, 71, ${(0.55 + 0.45 * this.twistState.plateGlow).toFixed(2)})`;
-      ctx.lineWidth = 4.5;
-      ctx.shadowColor = "rgba(253, 224, 71, 0.7)";
-      ctx.shadowBlur = 16;
+      borderStroke = `rgba(253, 224, 71, ${(0.55 + 0.45 * this.twistState.plateGlow).toFixed(2)})`;
+      borderWidth = 4.5;
+      glowWidth = 10.5;
+      glowAlpha = 0.25;
     } else if (this.earlyTapTimer > 0) {
-      ctx.strokeStyle = "#c4b5fd";
-      ctx.lineWidth = 4;
-      ctx.shadowColor = "rgba(167, 139, 250, 0.7)";
-      ctx.shadowBlur = 12;
+      borderStroke = "#c4b5fd";
+      borderWidth = 4;
+      glowWidth = 9;
+      glowAlpha = 0.24;
     } else if (this.phase === "play") {
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
-      ctx.lineWidth = 3;
+      const beatFrac = ((this.beatClock % 1) + 1) % 1;
+      const pulse = Math.pow(1 - beatFrac, 2);
+      const distToBeat = Math.min(beatFrac, 1 - beatFrac);
+      const inWindow = distToBeat <= 0.26;
+      if (inWindow) {
+        borderStroke = "#fde047";
+        borderWidth = 4 + pulse * 2.2;
+        glowWidth = 10 + pulse * 3;
+        glowAlpha = 0.26;
+      } else {
+        borderStroke = `rgba(56, 189, 248, ${(0.45 + pulse * 0.42).toFixed(2)})`;
+        borderWidth = 2.8 + pulse * 2.0;
+        glowWidth = 7 + pulse * 3;
+        glowAlpha = 0.16;
+      }
     } else {
-      ctx.strokeStyle = "rgba(167, 139, 250, 0.42)";
-      ctx.lineWidth = 2.5;
+      const beatFrac = ((this.beatClock % 1) + 1) % 1;
+      const pulse = Math.pow(1 - beatFrac, 2);
+      borderStroke = `rgba(167, 139, 250, ${(0.36 + pulse * 0.36).toFixed(2)})`;
+      borderWidth = 2.5 + pulse * 1.5;
     }
+
+    if (glowWidth > 0) {
+      ctx.save();
+      ctx.strokeStyle = borderStroke;
+      ctx.globalAlpha = glowAlpha;
+      ctx.lineWidth = glowWidth;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.strokeStyle = borderStroke;
+    ctx.lineWidth = borderWidth;
     ctx.stroke();
-    ctx.shadowBlur = 0;
 
     // 非対称ランドマーク1：上辺中央の太陽タブ突起（回転後は右辺等へ移動し向きを明示）
-    ctx.save();
-    ctx.translate(0, -half);
-    ctx.fillStyle = "#1e295a";
-    ctx.strokeStyle = this.phase === "twist" ? "#fde047" : "#fbbf24";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(0, -2, 13, Math.PI, 0, false);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // 太陽マーク（ベクター描画で環境非依存）
-    ctx.fillStyle = "#fde047";
-    ctx.beginPath();
-    ctx.arc(0, -4, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#fde047";
-    ctx.lineWidth = 1.6;
-    for (let i = 0; i < 8; i++) {
-      const a = (Math.PI * 2 * i) / 8;
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * 7.2, -4 + Math.sin(a) * 7.2);
-      ctx.lineTo(Math.cos(a) * 9.5, -4 + Math.sin(a) * 9.5);
-      ctx.stroke();
-    }
-    ctx.restore();
+    this._drawSunTab(ctx, half, {
+      borderColor: (this.phase === "twist" || this.phase === "twistPreview") ? "#fde047" : "#fbbf24"
+    });
 
     // 非対称ランドマーク2：左上角のコーナーアンカーマーク（90°/180°非対称を強調）
     ctx.save();
@@ -797,6 +1081,141 @@ export class StarStepGame {
     ctx.fill();
     ctx.restore();
 
+    ctx.restore();
+  }
+
+  _drawSunTab(ctx, half, { isGhost = false, alpha = 1, borderColor = "#fbbf24" } = {}) {
+    ctx.save();
+    ctx.translate(0, -half);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = isGhost ? "rgba(253, 224, 71, 0.16)" : "#1e295a";
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 2.5;
+    if (isGhost) {
+      ctx.setLineDash([4, 3]);
+    }
+    ctx.beginPath();
+    ctx.arc(0, -2, 13, Math.PI, 0, false);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 太陽マーク（ベクター描画で環境非依存）
+    ctx.fillStyle = "#fde047";
+    ctx.beginPath();
+    ctx.arc(0, -4, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#fde047";
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 8; i++) {
+      const a = (Math.PI * 2 * i) / 8;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 7.2, -4 + Math.sin(a) * 7.2);
+      ctx.lineTo(Math.cos(a) * 9.5, -4 + Math.sin(a) * 9.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _renderTwistPreviewOverlay(ctx, centerX, centerY, tSec) {
+    const { sweepProgress, ghostAlpha } = this.twistPreviewState;
+    const half = (this.gridTotalSize + 24) / 2;
+    const guideR = half + 9;
+    const tabStartAngle = -Math.PI / 2;
+    const tabEndAngle = tabStartAngle + (Math.PI / 2) * sweepProgress;
+
+    ctx.save();
+    ctx.translate(centerX, centerY);
+
+    // 1. 盤面外側の太陽タブ移動予兆：上辺中央(-PI/2) → 右辺中央(0) への破線ガイド弧＋ゴースト太陽タブ
+    ctx.save();
+    ctx.strokeStyle = "rgba(253, 224, 71, 0.22)";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, guideR, tabStartAngle, 0);
+    ctx.stroke();
+
+    if (sweepProgress > 0.02) {
+      ctx.strokeStyle = "rgba(253, 224, 71, 0.9)";
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = "round";
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, guideR, tabStartAngle, tabEndAngle);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const tipArrow = computeClockwiseArrowHead(0, 0, guideR, tabEndAngle, 10);
+      ctx.fillStyle = "#fde047";
+      ctx.beginPath();
+      ctx.moveTo(tipArrow.tip.x, tipArrow.tip.y);
+      ctx.lineTo(tipArrow.left.x, tipArrow.left.y);
+      ctx.lineTo(tipArrow.right.x, tipArrow.right.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 90°時計回り先（3時位置）のゴースト太陽タブ
+    ctx.save();
+    ctx.rotate(Math.PI / 2);
+    this._drawSunTab(ctx, half, {
+      isGhost: true,
+      alpha: ghostAlpha,
+      borderColor: "#fde047"
+    });
+    ctx.restore();
+    ctx.restore();
+
+    // 2. 中央スイープ予兆アーク（徐々に伸びる回転アーク＋先端矢印＋きらめき星）
+    const startAngle = -Math.PI * 0.7;
+    const targetEndAngle = Math.PI * 0.45;
+    const curEndAngle = startAngle + (targetEndAngle - startAngle) * sweepProgress;
+    const arcRadius = 48;
+    const pulseScale = 1 + 0.035 * Math.sin(tSec * 14);
+
+    ctx.save();
+    ctx.scale(pulseScale, pulseScale);
+
+    // 予定軌道の薄い背景トラック
+    ctx.strokeStyle = "rgba(253, 224, 71, 0.18)";
+    ctx.lineWidth = 10;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(0, 0, arcRadius, startAngle, targetEndAngle);
+    ctx.stroke();
+
+    if (sweepProgress > 0.02) {
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
+      ctx.lineWidth = 11;
+      ctx.beginPath();
+      ctx.arc(0, 0, arcRadius, startAngle, curEndAngle);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 5.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, arcRadius, startAngle, curEndAngle);
+      ctx.stroke();
+
+      const arrow = computeClockwiseArrowHead(0, 0, arcRadius, curEndAngle, 15);
+      ctx.fillStyle = "#fde047";
+      ctx.beginPath();
+      ctx.moveTo(arrow.tip.x, arrow.tip.y);
+      ctx.lineTo(arrow.left.x, arrow.left.y);
+      ctx.lineTo(arrow.right.x, arrow.right.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // 先端に追従するきらめき星
+      const sparkX = Math.cos(curEndAngle) * arcRadius;
+      const sparkY = Math.sin(curEndAngle) * arcRadius;
+      ctx.fillStyle = "#ffffff";
+      drawMiniStar(ctx, sparkX, sparkY, 4, 6.5, 2.8);
+    }
+
+    ctx.restore();
     ctx.restore();
   }
 
@@ -871,7 +1290,7 @@ export class StarStepGame {
     ctx.font = "900 24px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("GO!", 0, 1);
+    ctx.fillText("ゴー！", 0, 1);
 
     ctx.restore();
   }
@@ -884,12 +1303,12 @@ export class StarStepGame {
 
     const icon = this.phase === "watch"
       ? "👀"
-      : (this.phase === "twist" ? "↻" : "✨");
+      : ((this.phase === "twist" || this.phase === "twistPreview") ? "↻" : "✨");
 
     ctx.save();
     const iconX = startX - 30;
     const emphasizeEarly = this.earlyTapTimer > 0 &&
-      (this.phase === "watch" || this.phase === "twist" || this.phase === "go");
+      (this.phase === "watch" || this.phase === "twistPreview" || this.phase === "twist" || this.phase === "go");
     const iconScale = emphasizeEarly ? 1.32 + 0.12 * Math.sin(tSec * 24) : 1;
 
     if (emphasizeEarly) {
@@ -916,15 +1335,16 @@ export class StarStepGame {
       if (this.phase === "watch" && i <= this.watchIndex) {
         fill = "#38bdf8";
         r = i === this.watchIndex ? 9 : 7;
-      } else if (this.phase === "twist") {
+      } else if (this.phase === "twist" || this.phase === "twistPreview") {
         fill = "#fde047";
-        r = 7;
+        r = this.phase === "twistPreview" ? 7 + 0.8 * Math.sin(tSec * 12 + i * 0.5) : 7;
       } else if ((this.phase === "play" || this.phase === "go") && i < this.playIndex) {
         fill = "#fde047";
         r = 7.5;
       } else if (this.phase === "clearRound") {
-        fill = "#34d399";
-        r = 8;
+        const dotHue = Math.round((tSec * 280 + i * 48) % 360);
+        fill = `hsl(${dotHue}, 95%, 66%)`;
+        r = 8.5 + 1.2 * Math.sin(tSec * 16 + i * 0.8);
       }
 
       ctx.fillStyle = fill;
@@ -934,27 +1354,94 @@ export class StarStepGame {
     }
   }
 
-  _renderConstellationLines(ctx, angle) {
-    let activeList = [];
+  _renderConstellationLines(ctx, angle, tSec = 0) {
+    if (this.phase === "clearRound") {
+      const activeList = this.playSequence.slice(0, this.playIndex);
+      if (activeList.length < 2) return;
+
+      const pts = activeList.map((cell) => this._cellCenter(cell, angle));
+      const coreWidth = 5.5 + 2 * Math.sin(tSec * 18);
+
+      for (let idx = 0; idx < pts.length - 1; idx++) {
+        const p0 = pts[idx];
+        const p1 = pts[idx + 1];
+        const hueA = Math.round((tSec * 260 + idx * 35) % 360);
+        const hueB = Math.round((tSec * 260 + (idx + 1) * 55) % 360);
+        const auraPulse = 0.5 + 0.5 * Math.sin(tSec * 14 + idx * 0.9);
+
+        // (a) 半透明の虹色オーラ線
+        ctx.save();
+        ctx.globalAlpha = 0.36 + 0.16 * auraPulse;
+        ctx.strokeStyle = `hsl(${hueA}, 95%, 68%)`;
+        ctx.lineWidth = 11 + 4 * auraPulse;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+        ctx.restore();
+
+        // (b) グラデーションによる鮮明な虹色脈動コア線
+        const segGrad = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y);
+        segGrad.addColorStop(0, `hsl(${hueA}, 98%, 72%)`);
+        segGrad.addColorStop(1, `hsl(${hueB}, 98%, 72%)`);
+        ctx.save();
+        ctx.strokeStyle = segGrad;
+        ctx.lineWidth = coreWidth;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // (c) 全辺を周回する光のスパーク粒（白光円 + drawMiniStar）
+      for (let k = 0; k < 2; k++) {
+        const u = ((this.phaseTimer * 1.45 + tSec * 0.35 + k * 0.5) % 1 + 1) % 1;
+        const sp = samplePolylinePoint(pts, u);
+        ctx.save();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        drawMiniStar(ctx, sp.x, sp.y, 4, 6.5, 2.8);
+        ctx.restore();
+      }
+      return;
+    }
+
+    let activeList = null;
+    let activeCount = 0;
     let strokeStyle = "rgba(56, 189, 248, 0.55)";
     let lineDash = [];
     let alpha = 1;
 
     if (this.phase === "watch") {
-      activeList = this.sequence.slice(0, Math.max(0, this.watchIndex + 1));
+      activeList = this.sequence;
+      activeCount = Math.min(this.sequence.length, Math.max(0, this.watchIndex + 1));
       strokeStyle = "rgba(56, 189, 248, 0.65)";
       lineDash = [8, 8];
+    } else if (this.phase === "twistPreview") {
+      activeList = this.sequence;
+      activeCount = this.sequence.length;
+      alpha = 0.65 + 0.30 * Math.sin(tSec * 12);
+      strokeStyle = "rgba(253, 224, 71, 0.85)";
+      lineDash = [8, 6];
     } else if (this.phase === "twist") {
       activeList = this.sequence;
+      activeCount = this.sequence.length;
       alpha = this.twistState.afterimageAlpha;
       strokeStyle = "rgba(253, 224, 71, 0.72)";
       lineDash = [8, 6];
-    } else if (this.phase === "play" || this.phase === "clearRound") {
-      activeList = this.playSequence.slice(0, this.playIndex);
+    } else if (this.phase === "play") {
+      activeList = this.playSequence;
+      activeCount = Math.min(this.playSequence.length, this.playIndex);
       strokeStyle = "rgba(253, 224, 71, 0.78)";
     }
 
-    if (activeList.length < 2 || alpha <= 0.02) return;
+    if (!activeList || activeCount < 2 || alpha <= 0.02) return;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -964,19 +1451,19 @@ export class StarStepGame {
     ctx.lineJoin = "round";
     ctx.setLineDash(lineDash);
     ctx.beginPath();
-    activeList.forEach((cell, idx) => {
-      const p = this._cellCenter(cell, angle);
+    for (let idx = 0; idx < activeCount; idx++) {
+      const p = this._cellCenter(activeList[idx], angle);
       if (idx === 0) ctx.moveTo(p.x, p.y);
       else ctx.lineTo(p.x, p.y);
-    });
+    }
     ctx.stroke();
     ctx.restore();
   }
 
   _renderPad(ctx, r, c, pulse, tSec, angle) {
     const pos = this._cellCenter({ r, c }, angle);
-    const key = `${r},${c}`;
-    const flash = this.padFlash.get(key);
+    const slot = this.padFlash[r * this.params.gridSize + c];
+    const flash = slot && slot.alpha > 0 ? slot : null;
     const isHint = this.hintCell && this.hintCell.r === r && this.hintCell.c === c;
 
     // 踏破済み（Play/ClearRound）・おてほん点灯済み（Watch）・回転残像（Twist）判定
@@ -991,7 +1478,13 @@ export class StarStepGame {
     }
 
     let twistOrder = -1;
-    if (this.phase === "twist" && this.twistState.afterimageAlpha > 0.02) {
+    let twistOrderAlpha = 0;
+    if (this.phase === "twistPreview") {
+      twistOrderAlpha = 0.68 + 0.30 * Math.sin(tSec * 12);
+    } else if (this.phase === "twist" && this.twistState.afterimageAlpha > 0.02) {
+      twistOrderAlpha = this.twistState.afterimageAlpha;
+    }
+    if (twistOrderAlpha > 0.02) {
       for (let i = 0; i < this.sequence.length; i++) {
         if (this.sequence[i].r === r && this.sequence[i].c === c) {
           twistOrder = i;
@@ -1000,8 +1493,16 @@ export class StarStepGame {
       }
     }
 
-    const isVisitedPlay = (this.phase === "play" || this.phase === "clearRound") &&
-      this.playSequence.slice(0, this.playIndex).some((cell) => cell.r === r && cell.c === c);
+    let visitedOrder = -1;
+    if (this.phase === "play" || this.phase === "clearRound") {
+      for (let i = 0; i < this.playIndex && i < this.playSequence.length; i++) {
+        if (this.playSequence[i].r === r && this.playSequence[i].c === c) {
+          visitedOrder = i;
+          break;
+        }
+      }
+    }
+    const isVisitedPlay = visitedOrder >= 0;
 
     const isNextInPlay = this.phase === "play" &&
       this.playIndex < this.playSequence.length &&
@@ -1009,19 +1510,27 @@ export class StarStepGame {
       this.playSequence[this.playIndex].c === c;
 
     ctx.save();
-    // ベースパッド
+    // ベースパッド（踏破済みは二重実線外枠＋明度差で未踏破と分離）
     const radius = this.padRadius + (flash ? flash.alpha * 5 : 0);
     ctx.fillStyle = isVisitedPlay
-      ? "rgba(22, 78, 72, 0.92)"
+      ? "rgba(14, 116, 144, 0.92)"
       : "rgba(30, 41, 82, 0.9)";
     ctx.strokeStyle = isVisitedPlay
-      ? "rgba(253, 224, 71, 0.85)"
+      ? "rgba(253, 224, 71, 0.92)"
       : "rgba(125, 211, 252, 0.35)";
     ctx.lineWidth = isVisitedPlay ? 3.5 : 3;
     ctx.beginPath();
     ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+
+    if (isVisitedPlay) {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, Math.max(6, radius - 5), 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Watch中の点灯保持＆始点パッド強調
     if (watchOrder >= 0) {
@@ -1039,9 +1548,9 @@ export class StarStepGame {
       }
     }
 
-    // Twist中の淡い星点灯残像（プレートと一緒に90°回転）
+    // TwistPreview / Twist中の淡い星点灯残像（プレートと一緒に回転）
     if (twistOrder >= 0) {
-      const a = this.twistState.afterimageAlpha;
+      const a = twistOrderAlpha;
       ctx.fillStyle = `rgba(253, 224, 71, ${(a * 0.26).toFixed(2)})`;
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
@@ -1055,55 +1564,151 @@ export class StarStepGame {
       }
     }
 
-    // Play中の常時ビート収縮リング（DDA hintPulse に応じて全未踏破パッドで同期、位置ネタバレなし）
-    const beatFrac = this.beatClock % 1;
-    if (this.phase === "play" && !isVisitedPlay && this.params.hintPulse > 0.05) {
-      const ringR = radius + (18 + 8 * this.params.hintPulse) * (1 - beatFrac);
-      const baseAlpha = 0.16 + 0.30 * this.params.hintPulse;
-      ctx.strokeStyle = `rgba(125, 211, 252, ${baseAlpha.toFixed(2)})`;
-      ctx.lineWidth = 2.2;
+    // ラウンドクリア時：全踏破星の外周に虹色パルスリングを描画
+    if (this.phase === "clearRound" && isVisitedPlay) {
+      const padHue = Math.round((tSec * 260 + visitedOrder * 45) % 360);
+      const ringPulse = 0.5 + 0.5 * Math.sin(tSec * 15 + visitedOrder * 0.8);
+      ctx.strokeStyle = `hsl(${padHue}, 95%, 68%)`;
+      ctx.lineWidth = 3.5 + 1.5 * ringPulse;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, radius + 5 + 4 * ringPulse, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Play中の常時ビート収縮リング（高DDA hintPulse=0 時も全未踏破パッドでリズム脈動を維持しネタバレなし）
+    const beatFrac = ((this.beatClock % 1) + 1) % 1;
+    const distToBeat = Math.min(beatFrac, 1 - beatFrac);
+    if (this.phase === "play" && !isVisitedPlay) {
+      const inWin = distToBeat <= 0.26;
+      const strength = Math.max(0.28, this.params.hintPulse);
+      const ringR = radius + (14 + 10 * strength) * (1 - beatFrac);
+      const baseAlpha = inWin
+        ? 0.42 + 0.35 * (1 - distToBeat / 0.26)
+        : 0.14 + 0.26 * strength;
+      ctx.strokeStyle = inWin
+        ? `rgba(253, 224, 71, ${baseAlpha.toFixed(2)})`
+        : `rgba(125, 211, 252, ${baseAlpha.toFixed(2)})`;
+      ctx.lineWidth = inWin ? 3 : 2.0;
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, ringR, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // 無操作救済・ミス後のヒント脈動＋強調収縮リング
+    // 無操作救済・ミス後のヒント脈動＋回転破線ターゲット照準（外周4点クロスヘア刻み＋太破線リング）
     if (isHint || (isNextInPlay && this.assistState.showPulseHint)) {
-      const glow = 0.5 + 0.45 * Math.sin(tSec * 9);
-      ctx.strokeStyle = `rgba(56, 189, 248, ${glow.toFixed(2)})`;
-      ctx.lineWidth = 5;
+      const glow = 0.55 + 0.45 * Math.sin(tSec * 9);
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(tSec * 1.8);
+
+      ctx.strokeStyle = `rgba(253, 224, 71, ${glow.toFixed(2)})`;
+      ctx.lineWidth = 3.8;
+      ctx.setLineDash([7, 5]);
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, radius + 5, 0, Math.PI * 2);
+      ctx.arc(0, 0, radius + 7, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 外周4点クロスヘア刻み（常時ビート収縮リングと形状で完全分離）
+      const tickIn = radius + 3;
+      const tickOut = radius + 13;
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 4.6;
+      for (let k = 0; k < 4; k++) {
+        const a = (Math.PI / 2) * k;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * tickIn, Math.sin(a) * tickIn);
+        ctx.lineTo(Math.cos(a) * tickOut, Math.sin(a) * tickOut);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "#0284c7";
+      ctx.lineWidth = 2.2;
+      for (let k = 0; k < 4; k++) {
+        const a = (Math.PI / 2) * k;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * tickIn, Math.sin(a) * tickIn);
+        ctx.lineTo(Math.cos(a) * tickOut, Math.sin(a) * tickOut);
+        ctx.stroke();
+      }
+      ctx.restore();
 
       const targetRingR = radius + 22 * (1 - beatFrac);
-      ctx.strokeStyle = "rgba(253, 224, 71, 0.85)";
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([4, 4]);
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, targetRingR, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.setLineDash([]);
     }
 
-    // 発光エフェクト
+    // 発光エフェクト（誤タップ時はパッド中央に「✕」を重ねて正解発光と明確分離）
     if (flash && flash.alpha > 0) {
       ctx.fillStyle = flash.color;
       ctx.globalAlpha = flash.alpha * 0.78;
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
       ctx.fill();
+
+      if (flash.color === "#fb7185") {
+        const xr = radius * 0.44;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, flash.alpha * 1.1);
+        ctx.lineCap = "round";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 5.4;
+        ctx.beginPath();
+        ctx.moveTo(pos.x - xr, pos.y - xr);
+        ctx.lineTo(pos.x + xr, pos.y + xr);
+        ctx.moveTo(pos.x + xr, pos.y - xr);
+        ctx.lineTo(pos.x - xr, pos.y + xr);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#fb923c";
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(pos.x - xr, pos.y - xr);
+        ctx.lineTo(pos.x + xr, pos.y + xr);
+        ctx.moveTo(pos.x + xr, pos.y - xr);
+        ctx.lineTo(pos.x - xr, pos.y + xr);
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.globalAlpha = 1;
     }
 
     // 中央の星マーク
-    ctx.fillStyle = (flash && flash.alpha > 0.3) || isVisitedPlay
+    ctx.fillStyle = (flash && flash.alpha > 0.3 && flash.color !== "#fb7185") || isVisitedPlay
       ? "#fde047"
       : `rgba(186, 230, 253, ${(0.34 + pulse * 0.22).toFixed(2)})`;
     drawMiniStar(ctx, pos.x, pos.y, 5, this.padRadius * 0.36, this.padRadius * 0.17);
 
-    // Watch中・Twist残像中の順番番号ドット（始点と順番の記銘支援）
+    // 踏破済みパッド（Play/ClearRound中）の右上「✓」チェックバッジ
+    if (isVisitedPlay) {
+      const cx = pos.x + radius * 0.62;
+      const cy = pos.y - radius * 0.62;
+      ctx.save();
+      ctx.fillStyle = "#0f172a";
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#fde047";
+      ctx.font = "900 10.5px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("✓", cx, cy + 0.5);
+      ctx.restore();
+    }
+
+    // Watch中・TwistPreview・Twist残像中の順番番号ドット（始点と順番の記銘支援）
     const orderIdx = watchOrder >= 0 ? watchOrder : twistOrder;
     if (orderIdx >= 0) {
-      const badgeAlpha = twistOrder >= 0 ? this.twistState.afterimageAlpha : 1;
+      const badgeAlpha = twistOrder >= 0 ? twistOrderAlpha : 1;
       this._renderOrderDot(ctx, pos.x - radius * 0.65, pos.y - radius * 0.65, orderIdx + 1, orderIdx === 0, badgeAlpha);
     }
 
@@ -1133,58 +1738,32 @@ export class StarStepGame {
   _renderLumi(ctx, tSec) {
     const bob = this.lumi.jumpT >= 1 ? Math.sin(tSec * 5) * 3 : 0;
     const wobble = this.lumi.bounceBackT > 0 ? Math.sin(this.lumi.bounceBackT * Math.PI * 4) * 7 : 0;
-
-    ctx.save();
-    ctx.translate(this.lumi.x + wobble, this.lumi.y + bob);
-    ctx.scale(this.lumi.scaleX, this.lumi.scaleY);
-
-    // Watch中はお手本ゴースト的なシアン×ゴールドのオーラを纏う
-    ctx.fillStyle = this.phase === "watch"
-      ? "rgba(56, 189, 248, 0.30)"
-      : "rgba(253, 224, 71, 0.24)";
-    ctx.beginPath();
-    ctx.arc(0, 0, 27, 0, Math.PI * 2);
-    ctx.fill();
-
-    // ボディ
-    ctx.fillStyle = "#fde047";
-    ctx.beginPath();
-    ctx.arc(0, 0, 19, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 耳
-    ctx.fillStyle = "#fde047";
-    ctx.beginPath();
-    ctx.ellipse(-9, -18, 4.5, 9, -0.2, 0, Math.PI * 2);
-    ctx.ellipse(9, -18, 4.5, 9, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 目とほっぺ
-    ctx.fillStyle = "#0f172a";
-    ctx.beginPath();
-    ctx.arc(-6, -1, 2.8, 0, Math.PI * 2);
-    ctx.arc(6, -1, 2.8, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#fb7185";
-    ctx.globalAlpha = 0.65;
-    ctx.beginPath();
-    ctx.ellipse(-11, 4, 3.2, 2, 0, 0, Math.PI * 2);
-    ctx.ellipse(11, 4, 3.2, 2, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
+    const beatFrac = ((this.beatClock % 1) + 1) % 1;
+    const isMiss = this.lumiMissTimer > 0 || (this.phase === "play" && this.lumi.bounceBackT > 0);
+    renderLumiCharacter(ctx, {
+      x: this.lumi.x + wobble,
+      y: this.lumi.y + bob,
+      scaleX: this.lumi.scaleX,
+      scaleY: this.lumi.scaleY,
+      combo: this.combo,
+      isMiss,
+      beatFrac,
+      tSec,
+      isWatch: this.phase === "watch"
+    });
   }
 
   _renderFingerGuide(ctx, x, y, tSec) {
     const tapOffset = Math.abs(Math.sin(tSec * 4.5)) * 14;
     ctx.save();
     ctx.translate(x + 12, y + 26 + tapOffset);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.42)";
+    ctx.beginPath();
+    ctx.arc(0, 2, 16, 0, Math.PI * 2);
+    ctx.fill();
     ctx.font = "34px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.shadowColor = "rgba(0,0,0,0.5)";
-    ctx.shadowBlur = 8;
     ctx.fillText("👆", 0, 0);
     ctx.restore();
   }

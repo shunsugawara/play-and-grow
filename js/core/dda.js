@@ -258,7 +258,7 @@ export function getNumBeamParams(skill) {
 
   const tier = s < 2.5 ? 1 : (s < 4.2 ? 2 : (s < 6.8 ? 3 : 4));
   const mode = tier === 1 ? "subitize" : (tier === 2 ? "make10" : (tier === 3 ? "carryAdd" : "borrowSub"));
-  const maxTarget = tier === 1 ? 5 : (tier === 2 ? 10 : 18);
+  const maxTarget = tier === 1 ? (s >= 2.1 ? 9 : 5) : (tier === 2 ? 10 : 18);
   const orbCount = s < 2.2 ? 3 : (s < 5.5 ? 4 : 5);
   const allowMerge = s >= 1.8;
   const showDotsOnOrb = s < 3.8 ? "full" : (s < 6.5 ? "partial" : "none");
@@ -341,5 +341,138 @@ export function computeDomainScores(gamesMap) {
   return {
     spatial: clamp(spatial, 0, 100),
     workingMemory: clamp(workingMemory, 0, 100)
+  };
+}
+
+/**
+ * 保護者ダッシュボード 5大能力レーダーチャート用の軸定義。
+ * 上頂点から時計回り（空間認識 → ワーキングメモリ → 筆順/書字 → 音読/読解 → 数理感覚）に配置する。
+ */
+export const FIVE_ABILITY_AXES = Object.freeze([
+  Object.freeze({
+    key: "spatial",
+    label: "空間認識",
+    lines: Object.freeze(["空間認識"]),
+    color: "#38bdf8",
+    weights: Object.freeze({ spinGate: 0.45, orbitCatch: 0.35, starStep: 0.20 }),
+    relatedGames: Object.freeze(["spinGate", "orbitCatch", "starStep"])
+  }),
+  Object.freeze({
+    key: "workingMemory",
+    label: "ワーキングメモリ",
+    lines: Object.freeze(["ワーキング", "メモリ"]),
+    color: "#fde047",
+    weights: Object.freeze({ starStep: 0.40, spinGate: 0.25, orbitCatch: 0.20, numBeam: 0.15 }),
+    relatedGames: Object.freeze(["starStep", "spinGate", "orbitCatch", "numBeam"])
+  }),
+  Object.freeze({
+    key: "writing",
+    label: "筆順/書字",
+    lines: Object.freeze(["筆順 / 書字"]),
+    color: "#fb923c",
+    weights: Object.freeze({ hiraganaBeat: 0.50, kanjiSlash: 0.50 }),
+    relatedGames: Object.freeze(["hiraganaBeat", "kanjiSlash"])
+  }),
+  Object.freeze({
+    key: "reading",
+    label: "音読/読解",
+    lines: Object.freeze(["音読 / 読解"]),
+    color: "#2dd4bf",
+    weights: Object.freeze({ readHop: 1.00 }),
+    relatedGames: Object.freeze(["readHop"])
+  }),
+  Object.freeze({
+    key: "math",
+    label: "数理感覚",
+    lines: Object.freeze(["数理感覚"]),
+    color: "#a78bfa",
+    weights: Object.freeze({ numBeam: 1.00 }),
+    relatedGames: Object.freeze(["numBeam"])
+  })
+]);
+
+/**
+ * 保護者ダッシュボード用の5大能力スコア（0..100）を純粋に算出する。
+ * @param {object} gamesMap - profile.games
+ * @param {object} [options] - { baselineSkill?: number }
+ * @returns {object} 5軸スコア・年齢基準スコア・得意軸・おすすめの伸びしろ軸
+ */
+export function computeFiveAbilityScores(gamesMap, options = {}) {
+  const safeGames = gamesMap && typeof gamesMap === "object" && !Array.isArray(gamesMap) ? gamesMap : {};
+  const rawBaseline = options && typeof options === "object" ? options.baselineSkill : 1.5;
+  const safeBaseline = round2(clamp(finiteOr(rawBaseline, 1.5), SKILL_MIN, SKILL_MAX));
+  const baselineScore = clamp(Math.round(safeBaseline * 10), 0, 100);
+
+  const axes = FIVE_ABILITY_AXES.map((axis) => {
+    let weightedSum = 0;
+    let totalWeight = 0;
+    for (const [gameId, weight] of Object.entries(axis.weights)) {
+      const skill = clamp(finiteOr(safeGames[gameId]?.skill, safeBaseline), SKILL_MIN, SKILL_MAX);
+      weightedSum += weight * skill;
+      totalWeight += weight;
+    }
+    const rawSkill = totalWeight > 0
+      ? round2(clamp(weightedSum / totalWeight, SKILL_MIN, SKILL_MAX))
+      : safeBaseline;
+    const score = clamp(Math.round(rawSkill * 10), 0, 100);
+
+    let plays = 0;
+    for (const gameId of axis.relatedGames) {
+      const rawPlays = finiteOr(safeGames[gameId]?.plays, 0);
+      plays += Math.max(0, Math.round(rawPlays));
+    }
+
+    return {
+      key: axis.key,
+      label: axis.label,
+      lines: [...axis.lines],
+      score,
+      rawSkill,
+      plays,
+      practiced: plays > 0,
+      color: axis.color,
+      relatedGames: [...axis.relatedGames]
+    };
+  });
+
+  const byKey = {};
+  for (const ax of axes) {
+    byKey[ax.key] = ax;
+  }
+
+  // 一番得意な能力：プレイ済み軸があればその最高値、なければ全体から最高値
+  const practicedAxes = axes.filter((ax) => ax.practiced);
+  const strongestPool = practicedAxes.length > 0 ? practicedAxes : axes;
+  let strongestAxis = strongestPool[0];
+  for (const ax of strongestPool) {
+    if (ax.score > strongestAxis.score) {
+      strongestAxis = ax;
+    }
+  }
+
+  // 伸びしろ / つぎにおすすめ：未プレイ軸があれば最初の未プレイ軸（バランス促進）、
+  // 全軸プレイ済みなら strongestAxis 以外のうち最低スコアの軸
+  const unpracticedAxes = axes.filter((ax) => !ax.practiced);
+  let growthFocusAxis;
+  if (unpracticedAxes.length > 0) {
+    growthFocusAxis = unpracticedAxes[0];
+  } else {
+    const candidates = axes.filter((ax) => ax.key !== strongestAxis.key);
+    const pool = candidates.length > 0 ? candidates : axes;
+    growthFocusAxis = pool[0];
+    for (const ax of pool) {
+      if (ax.score < growthFocusAxis.score) {
+        growthFocusAxis = ax;
+      }
+    }
+  }
+
+  return {
+    axes,
+    byKey,
+    baselineSkill: safeBaseline,
+    baselineScore,
+    strongestAxis,
+    growthFocusAxis
   };
 }
