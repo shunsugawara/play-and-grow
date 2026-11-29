@@ -2,11 +2,20 @@
  * 永続化・プロファイル・コレクション進捗管理
  * backend（localStorage互換オブジェクト）をDI可能にしてユニットテストを容易にする。
  */
-import { updateDDAState } from "./dda.js";
+import {
+  updateDDAState,
+  getGameDDAWeight,
+  clamp,
+  round2,
+  SKILL_MIN,
+  SKILL_MAX
+} from "./dda.js";
 
 export const STORAGE_KEY = "lumihop_save_v1";
+export const CURRENT_SCHEMA_VERSION = 2;
 export const EGG_GOAL = 5;
-export const GAME_IDS = ["starStep", "spinGate", "orbitCatch", "hiraganaBeat", "kanjiSlash", "readHop"];
+export const GAME_IDS = ["starStep", "spinGate", "orbitCatch", "hiraganaBeat", "kanjiSlash", "readHop", "numBeam"];
+const MAX_HISTORY_LEN = 24;
 
 export const PROFILES = [
   { id: "chick", emoji: "🐣", ageHint: "5さい", initialSkill: 1.5, color: "#fde047" },
@@ -14,9 +23,50 @@ export const PROFILES = [
   { id: "cat", emoji: "🐱", ageHint: "じゆう", initialSkill: 2.5, color: "#c084fc" }
 ];
 
+export function toFiniteNumber(value, fallback = 0) {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : fallback;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) return fallback;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  return fallback;
+}
+
+export function toNonNegInt(value, fallback = 0) {
+  const safeFallback = Number.isFinite(fallback) ? Math.max(0, Math.round(fallback)) : 0;
+  const n = toFiniteNumber(value, safeFallback);
+  return Number.isFinite(n) ? Math.max(0, Math.round(n)) : safeFallback;
+}
+
+export function sanitizeHistory(rawHistory, fallbackSkill = 1.5) {
+  const safeSkill = round2(clamp(toFiniteNumber(fallbackSkill, 1.5), SKILL_MIN, SKILL_MAX));
+  const now = Date.now();
+  if (!Array.isArray(rawHistory)) {
+    return [{ ts: now, skill: safeSkill, accuracy: 100 }];
+  }
+  const cleaned = [];
+  for (const entry of rawHistory) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const tsRaw = toFiniteNumber(entry.ts, now);
+    const ts = tsRaw > 0 ? Math.round(tsRaw) : now;
+    const skill = round2(clamp(toFiniteNumber(entry.skill, safeSkill), SKILL_MIN, SKILL_MAX));
+    const accuracy = clamp(toNonNegInt(entry.accuracy, 100), 0, 100);
+    cleaned.push({ ts, skill, accuracy });
+  }
+  if (cleaned.length === 0) {
+    return [{ ts: now, skill: safeSkill, accuracy: 100 }];
+  }
+  return cleaned.slice(-MAX_HISTORY_LEN);
+}
+
 function createGameStats(initialSkill) {
+  const safeSkill = round2(clamp(toFiniteNumber(initialSkill, 1.5), SKILL_MIN, SKILL_MAX));
   return {
-    skill: initialSkill,
+    skill: safeSkill,
     plays: 0,
     hits: 0,
     misses: 0,
@@ -24,7 +74,26 @@ function createGameStats(initialSkill) {
     missStreak: 0,
     avgReactionMs: 0,
     bestCombo: 0,
-    history: [{ ts: Date.now(), skill: initialSkill, accuracy: 100 }]
+    history: [{ ts: Date.now(), skill: safeSkill, accuracy: 100 }]
+  };
+}
+
+export function sanitizeGameStats(rawStats, initialSkill = 1.5) {
+  const safeInitial = round2(clamp(toFiniteNumber(initialSkill, 1.5), SKILL_MIN, SKILL_MAX));
+  if (!rawStats || typeof rawStats !== "object" || Array.isArray(rawStats)) {
+    return createGameStats(safeInitial);
+  }
+  const skill = round2(clamp(toFiniteNumber(rawStats.skill, safeInitial), SKILL_MIN, SKILL_MAX));
+  return {
+    skill,
+    plays: toNonNegInt(rawStats.plays, 0),
+    hits: toNonNegInt(rawStats.hits, 0),
+    misses: toNonNegInt(rawStats.misses, 0),
+    streak: toNonNegInt(rawStats.streak, 0),
+    missStreak: toNonNegInt(rawStats.missStreak, 0),
+    avgReactionMs: toNonNegInt(rawStats.avgReactionMs, 0),
+    bestCombo: toNonNegInt(rawStats.bestCombo, 0),
+    history: sanitizeHistory(rawStats.history, skill)
   };
 }
 
@@ -38,6 +107,36 @@ export function createProfileData(profileMeta) {
     stars: 0,
     eggProgress: 0,
     creatures: [],
+    favoriteCreatureId: null,
+    games
+  };
+}
+
+export function sanitizeProfile(saved, meta) {
+  const base = createProfileData(meta);
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return base;
+
+  const rawGames = saved.games && typeof saved.games === "object" && !Array.isArray(saved.games)
+    ? saved.games
+    : {};
+  const games = {};
+  for (const id of GAME_IDS) {
+    games[id] = sanitizeGameStats(rawGames[id], meta.initialSkill);
+  }
+
+  const creatures = Array.isArray(saved.creatures)
+    ? [...new Set(saved.creatures.filter((id) => typeof id === "string" && id.length > 0))]
+    : [];
+  const favoriteCreatureId = typeof saved.favoriteCreatureId === "string" && creatures.includes(saved.favoriteCreatureId)
+    ? saved.favoriteCreatureId
+    : null;
+
+  return {
+    id: meta.id,
+    stars: toNonNegInt(saved.stars, 0),
+    eggProgress: toNonNegInt(saved.eggProgress, 0) % EGG_GOAL,
+    creatures,
+    favoriteCreatureId,
     games
   };
 }
@@ -48,33 +147,37 @@ export function createDefaultState() {
     profiles[p.id] = createProfileData(p);
   }
   return {
-    version: 1,
+    version: CURRENT_SCHEMA_VERSION,
     activeProfileId: "chick",
     muted: true, // 移動中スマホを想定し初期状態は無音（ワンタップでON可能）
     profiles
   };
 }
 
-function mergeProfile(saved, meta) {
-  const base = createProfileData(meta);
-  if (!saved || typeof saved !== "object") return base;
-  const games = {};
-  for (const id of GAME_IDS) {
-    const sg = saved.games?.[id];
-    games[id] = {
-      ...base.games[id],
-      ...(sg && typeof sg === "object" ? sg : {}),
-      history: Array.isArray(sg?.history) && sg.history.length > 0
-        ? sg.history.slice(-24)
-        : base.games[id].history
-    };
+export function migrateSaveData(parsed) {
+  const fallback = createDefaultState();
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return fallback;
   }
+
+  // v0 (version欠損) / v1 (一部ゲーム・favoriteCreatureId欠損) → v2 へ透過移行
+  const rawProfiles = parsed.profiles && typeof parsed.profiles === "object" && !Array.isArray(parsed.profiles)
+    ? parsed.profiles
+    : {};
+  const profiles = {};
+  for (const meta of PROFILES) {
+    profiles[meta.id] = sanitizeProfile(rawProfiles[meta.id], meta);
+  }
+
+  const validActive = typeof parsed.activeProfileId === "string" && PROFILES.some((p) => p.id === parsed.activeProfileId)
+    ? parsed.activeProfileId
+    : fallback.activeProfileId;
+
   return {
-    ...base,
-    stars: Math.max(0, Number(saved.stars ?? 0)),
-    eggProgress: Math.max(0, Number(saved.eggProgress ?? 0)),
-    creatures: Array.isArray(saved.creatures) ? [...new Set(saved.creatures)] : [],
-    games
+    version: CURRENT_SCHEMA_VERSION,
+    activeProfileId: validActive,
+    muted: typeof parsed.muted === "boolean" ? parsed.muted : true,
+    profiles
   };
 }
 
@@ -91,20 +194,7 @@ export class StorageManager {
       const raw = this.backend.getItem(STORAGE_KEY);
       if (!raw) return fallback;
       const parsed = JSON.parse(raw);
-      const profiles = {};
-      for (const meta of PROFILES) {
-        profiles[meta.id] = mergeProfile(parsed.profiles?.[meta.id], meta);
-      }
-      const validActive = PROFILES.some((p) => p.id === parsed.activeProfileId)
-        ? parsed.activeProfileId
-        : fallback.activeProfileId;
-
-      return {
-        version: 1,
-        activeProfileId: validActive,
-        muted: typeof parsed.muted === "boolean" ? parsed.muted : true,
-        profiles
-      };
+      return migrateSaveData(parsed);
     } catch (_) {
       return fallback;
     }
@@ -124,6 +214,7 @@ export class StorageManager {
   }
 
   getGameStats(gameId) {
+    if (!GAME_IDS.includes(gameId)) return null;
     const profile = this.getActiveProfile();
     if (!profile.games[gameId]) {
       const meta = PROFILES.find((p) => p.id === profile.id) || PROFILES[0];
@@ -133,11 +224,47 @@ export class StorageManager {
     return profile.games[gameId];
   }
 
+  /**
+   * セッション開始時に missStreak の持ち越しを防ぐためリセットする。
+   */
+  resetSessionMissStreak(gameId = null) {
+    const profile = this.getActiveProfile();
+    if (gameId !== null && gameId !== undefined) {
+      if (!GAME_IDS.includes(gameId)) return null;
+      const stats = this.getGameStats(gameId);
+      if (stats.missStreak !== 0) {
+        stats.missStreak = 0;
+        this.save();
+      }
+      return stats;
+    }
+
+    let changed = false;
+    for (const id of GAME_IDS) {
+      if (profile.games[id] && profile.games[id].missStreak !== 0) {
+        profile.games[id].missStreak = 0;
+        changed = true;
+      }
+    }
+    if (changed) this.save();
+    return profile;
+  }
+
   setActiveProfile(profileId) {
     if (!this.state.profiles[profileId]) return this.getActiveProfile();
     this.state.activeProfileId = profileId;
     this.save();
     return this.getActiveProfile();
+  }
+
+  setFavoriteCreature(creatureId) {
+    const profile = this.getActiveProfile();
+    if (typeof creatureId !== "string" || !profile.creatures.includes(creatureId)) {
+      return profile.favoriteCreatureId;
+    }
+    profile.favoriteCreatureId = creatureId;
+    this.save();
+    return profile.favoriteCreatureId;
   }
 
   setMuted(muted) {
@@ -153,11 +280,22 @@ export class StorageManager {
    * 1イベント（1成功/1ミス）ごとにDDAをリアルタイム更新して保存する。
    */
   recordAttempt(gameId, outcome) {
+    if (!GAME_IDS.includes(gameId)) return null;
     const profile = this.getActiveProfile();
-    const current = profile.games[gameId];
-    if (!current) return null;
+    const meta = PROFILES.find((p) => p.id === profile.id) || PROFILES[0];
+    const current = sanitizeGameStats(profile.games[gameId], meta.initialSkill);
 
-    const updated = updateDDAState(current, outcome);
+    const safeOutcome = outcome && typeof outcome === "object" ? outcome : {};
+    const defaultWeight = getGameDDAWeight(gameId);
+    const rawWeight = toFiniteNumber(safeOutcome.weight, defaultWeight);
+    const weight = rawWeight > 0 ? rawWeight : defaultWeight;
+
+    const updated = updateDDAState(current, {
+      ...safeOutcome,
+      success: Boolean(safeOutcome.success),
+      weight
+    });
+
     profile.games[gameId] = {
       ...current,
       skill: updated.skill,
@@ -177,35 +315,57 @@ export class StorageManager {
    */
   recordSessionComplete(gameId, earnedStars, accuracyPct, allCreatureIds, rng = Math.random) {
     const profile = this.getActiveProfile();
-    const g = profile.games[gameId];
-    if (!g) return { hatchedCreatureId: null, starsEarned: 0 };
+    if (!GAME_IDS.includes(gameId)) {
+      return {
+        hatchedCreatureId: null,
+        isNewCreature: false,
+        starsEarned: 0,
+        eggProgress: toNonNegInt(profile.eggProgress, 0) % EGG_GOAL,
+        totalStars: toNonNegInt(profile.stars, 0)
+      };
+    }
 
-    const starsEarned = Math.max(1, Math.round(earnedStars));
+    const meta = PROFILES.find((p) => p.id === profile.id) || PROFILES[0];
+    const g = sanitizeGameStats(profile.games[gameId], meta.initialSkill);
+    profile.games[gameId] = g;
+
+    const starsEarned = Math.max(1, Math.min(99, Math.round(toFiniteNumber(earnedStars, 1))));
+    const safeAccuracy = clamp(Math.round(toFiniteNumber(accuracyPct, 100)), 0, 100);
+
     g.plays += 1;
-    g.history = [
-      ...g.history,
-      { ts: Date.now(), skill: g.skill, accuracy: Math.round(accuracyPct) }
-    ].slice(-24);
+    g.history = sanitizeHistory(
+      [...g.history, { ts: Date.now(), skill: g.skill, accuracy: safeAccuracy }],
+      g.skill
+    );
 
-    profile.stars += starsEarned;
-    profile.eggProgress += starsEarned;
+    profile.stars = toNonNegInt(profile.stars, 0) + starsEarned;
+    const totalEgg = (toNonNegInt(profile.eggProgress, 0) % EGG_GOAL) + starsEarned;
+    profile.eggProgress = totalEgg % EGG_GOAL;
+
+    const creaturePool = Array.isArray(allCreatureIds)
+      ? allCreatureIds.filter((id) => typeof id === "string" && id.length > 0)
+      : [];
+    const safeRng = typeof rng === "function" ? rng : Math.random;
 
     let hatchedCreatureId = null;
-    if (profile.eggProgress >= EGG_GOAL) {
-      profile.eggProgress = profile.eggProgress % EGG_GOAL;
-      const locked = allCreatureIds.filter((id) => !profile.creatures.includes(id));
+    let isNewCreature = false;
+    const hatchCount = Math.min(20, Math.floor(totalEgg / EGG_GOAL));
+    for (let h = 0; h < hatchCount; h++) {
+      const locked = creaturePool.filter((id) => !profile.creatures.includes(id));
+      const rVal = clamp(toFiniteNumber(safeRng(), 0), 0, 0.999999);
       if (locked.length > 0) {
-        hatchedCreatureId = locked[Math.floor(rng() * locked.length)];
+        hatchedCreatureId = locked[Math.floor(rVal * locked.length)];
         profile.creatures.push(hatchedCreatureId);
-      } else if (allCreatureIds.length > 0) {
-        hatchedCreatureId = allCreatureIds[Math.floor(rng() * allCreatureIds.length)];
+        isNewCreature = true;
+      } else if (creaturePool.length > 0) {
+        hatchedCreatureId = creaturePool[Math.floor(rVal * creaturePool.length)];
       }
     }
 
     this.save();
     return {
       hatchedCreatureId,
-      isNewCreature: hatchedCreatureId ? profile.creatures.includes(hatchedCreatureId) : false,
+      isNewCreature,
       starsEarned,
       eggProgress: profile.eggProgress,
       totalStars: profile.stars

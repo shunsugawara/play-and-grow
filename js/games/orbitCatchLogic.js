@@ -1,6 +1,6 @@
 /**
  * Game 3: OrbitCatch（軌道予測 × 順序記憶キャッチ）純粋ロジックモジュール
- * 壁反射を含む軌道計算、おたから順序生成、キャッチ/回避判定を担う。
+ * 壁反射を含む軌道計算、現在地起点の未来軌道スライス、おたから順序生成、非対称キャッチ/回避判定を担う。
  */
 
 export const ORBIT_SYMBOLS = [
@@ -10,6 +10,11 @@ export const ORBIT_SYMBOLS = [
 ];
 
 export const HAZARD_TYPE = "hazard";
+
+export const CATCH_HITBOX_BONUS = {
+  target: 0.75,
+  nonTarget: 0.28
+};
 
 export function getSymbolMeta(typeId) {
   return ORBIT_SYMBOLS.find((s) => s.id === typeId) || ORBIT_SYMBOLS[0];
@@ -76,15 +81,16 @@ export function computeTrajectory(startX, startY, vx, vy, bounds, targetY) {
 }
 
 /**
- * 狙った反射回数（0..2）と速度から、自然な初速ベクトル (vx, vy) を生成する。
+ * startX 基準の幾何学的壁距離から、狙った反射回数（0..2）を100%保証する初速ベクトル (vx, vy) を生成する。
  */
 export function createLaunchVelocity(startX, startY, targetY, bounds, speed, desiredBounces, rng = Math.random) {
-  const dy = Math.max(120, targetY - startY);
-  const width = Math.max(100, bounds.right - bounds.left);
+  const dy = Math.max(40, targetY - startY);
+  const width = Math.max(20, bounds.right - bounds.left);
+  const clampedX = Math.min(bounds.right, Math.max(bounds.left, startX));
 
   if (desiredBounces <= 0) {
     const targetX = bounds.left + width * (0.18 + rng() * 0.64);
-    const dx = targetX - startX;
+    const dx = targetX - clampedX;
     const angle = Math.atan2(dy, dx);
     return {
       vx: Math.cos(angle) * speed,
@@ -92,17 +98,157 @@ export function createLaunchVelocity(startX, startY, targetY, bounds, speed, des
     };
   }
 
-  // 壁反射を発生させるために十分な横成分を与える
-  const dir = rng() < 0.5 ? -1 : 1;
-  const horizTravel = desiredBounces === 1
-    ? width * (0.65 + rng() * 0.45)
-    : width * (1.45 + rng() * 0.55);
+  const distLeft = clampedX - bounds.left;
+  const distRight = bounds.right - clampedX;
 
-  const vy = speed * (desiredBounces === 2 ? 0.68 : 0.78);
+  // 壁際発射時は遠い側の壁を選ぶことで、発射直後の極端な角度や壁衝突抜けを防ぐ
+  let dir;
+  if (distLeft < width * 0.30) {
+    dir = 1;
+  } else if (distRight < width * 0.30) {
+    dir = -1;
+  } else {
+    dir = rng() < 0.5 ? -1 : 1;
+  }
+
+  const distToWall = dir > 0 ? distRight : distLeft;
+  const horizTravel = desiredBounces === 1
+    ? distToWall + width * (0.25 + rng() * 0.50)
+    : distToWall + width + width * (0.20 + rng() * 0.55);
+
+  const vy = Math.max(20, speed * (desiredBounces === 2 ? 0.68 : 0.78));
   const flightTime = dy / vy;
   const vx = (dir * horizTravel) / flightTime;
 
   return { vx, vy };
+}
+
+/**
+ * 玉の現在進行座標を始点とし、未来側（進行方向）のみの予測軌道点列を切り出す。
+ * @param {object} traj - computeTrajectory の戻り値
+ * @param {number} ballX - 現在の玉X座標（フォールバック用途）
+ * @param {number} ballY - 現在の玉Y座標
+ * @param {number} guideRatio - 0..1
+ * @param {number} [minLookAheadPx=110]
+ * @returns {{ points: Array<{x:number,y:number}>, bouncePoints: Array<{x:number,y:number}>, remainingRatio: number }}
+ */
+export function sliceTrajectoryFromBall(traj, ballX, ballY, guideRatio, minLookAheadPx = 110) {
+  if (!traj || !Array.isArray(traj.points) || traj.points.length < 2) {
+    return { points: [], bouncePoints: [], remainingRatio: 0 };
+  }
+
+  const pts = traj.points;
+  let totalLen = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    totalLen += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+  }
+  if (totalLen <= 1e-6) {
+    return { points: [], bouncePoints: [], remainingRatio: 0 };
+  }
+
+  const lastPt = pts[pts.length - 1];
+  if (ballY >= lastPt.y) {
+    return { points: [], bouncePoints: [], remainingRatio: 0 };
+  }
+
+  let segIdx = 0;
+  let startPt;
+  if (ballY <= pts[0].y) {
+    segIdx = 0;
+    startPt = { x: pts[0].x, y: pts[0].y };
+  } else {
+    segIdx = pts.length - 2;
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (ballY >= pts[i].y && ballY <= pts[i + 1].y) {
+        segIdx = i;
+        break;
+      }
+    }
+    const p0 = pts[segIdx];
+    const p1 = pts[segIdx + 1];
+    const segDy = p1.y - p0.y;
+    const t = segDy > 1e-6 ? Math.max(0, Math.min(1, (ballY - p0.y) / segDy)) : 0;
+    startPt = {
+      x: p0.x + (p1.x - p0.x) * t,
+      y: p0.y + (p1.y - p0.y) * t
+    };
+  }
+
+  // 残余パス長 remLen を計算
+  let remLen = 0;
+  let prev = startPt;
+  for (let k = segIdx + 1; k < pts.length; k++) {
+    remLen += Math.hypot(pts[k].x - prev.x, pts[k].y - prev.y);
+    prev = pts[k];
+  }
+
+  if (remLen <= 1e-6) {
+    return { points: [], bouncePoints: [], remainingRatio: 0 };
+  }
+
+  const clampedRatio = Math.max(0, Math.min(1, Number.isFinite(guideRatio) ? guideRatio : 1));
+  const lookAhead = Math.max(0, Number.isFinite(minLookAheadPx) ? minLookAheadPx : 110);
+  const drawLen = Math.max(Math.min(remLen, lookAhead), remLen * clampedRatio);
+
+  const slicedPoints = [startPt];
+  const bouncePoints = [];
+  let remaining = drawLen;
+  prev = startPt;
+
+  for (let k = segIdx + 1; k < pts.length && remaining > 1e-6; k++) {
+    const next = pts[k];
+    const segLen = Math.hypot(next.x - prev.x, next.y - prev.y);
+    if (segLen <= 1e-6) {
+      prev = next;
+      continue;
+    }
+
+    if (remaining >= segLen - 1e-6) {
+      slicedPoints.push({ x: next.x, y: next.y });
+      if (k < pts.length - 1) {
+        bouncePoints.push({ x: next.x, y: next.y });
+      }
+      remaining = Math.max(0, remaining - segLen);
+      prev = next;
+    } else {
+      const frac = remaining / segLen;
+      slicedPoints.push({
+        x: prev.x + (next.x - prev.x) * frac,
+        y: prev.y + (next.y - prev.y) * frac
+      });
+      remaining = 0;
+    }
+  }
+
+  return {
+    points: slicedPoints,
+    bouncePoints,
+    remainingRatio: Math.max(0, Math.min(1, remLen / totalLen))
+  };
+}
+
+/**
+ * キャッチャーと玉の非対称ヒットボックス判定。
+ * 正解玉には寛容（+ radius * 0.75）、ハザード・順番違い玉には厳格（+ radius * 0.28）。
+ */
+export function isBallInCatchZone({
+  ballX,
+  ballY,
+  ballRadius,
+  ballType,
+  catcherX,
+  catcherY,
+  catcherWidth,
+  order,
+  orderIndex
+}) {
+  const inY = ballY + ballRadius >= catcherY - 14 && ballY - ballRadius <= catcherY + 18;
+  if (!inY) return false;
+
+  const expectedType = Array.isArray(order) ? order[orderIndex] : null;
+  const isExpectedTarget = ballType !== HAZARD_TYPE && ballType === expectedType;
+  const bonusRatio = isExpectedTarget ? CATCH_HITBOX_BONUS.target : CATCH_HITBOX_BONUS.nonTarget;
+  return Math.abs(ballX - catcherX) <= catcherWidth / 2 + ballRadius * bonusRatio;
 }
 
 /**

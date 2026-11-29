@@ -1,17 +1,23 @@
 /**
  * Game 2: SpinGate（空間回転 × 並行記憶アクション）Canvas エンジン
- * タップ回転・スワイプ/レーン移動・星雲記憶カーテン・先読みプレビュー・オンボーディング完備。
+ * pointerdown 即時反応・スワイプ/タップ統一・星雲記憶カーテン・先読みプレビュー・2段階オンボーディング完備。
  */
 import { GameLoop } from "../core/gameLoop.js";
 import { JuiceFX } from "../core/particles.js";
 import { getSpinGateParams } from "../core/dda.js";
 import {
-  getShapeById,
+  SPINGATE_BASE_RADIUS,
   rotateCellsCW,
   getCellsBounds,
+  getShapeById,
   isOrientationMatch,
   evaluateGatePass,
-  createGateSpec
+  createGateSpec,
+  computeSpinGateLayout,
+  computeControlButtons,
+  hitTestControlButton,
+  computeCurtainBounds,
+  isGateConcealedByCurtain
 } from "./spinGateLogic.js";
 
 const TOTAL_GATES = 7;
@@ -47,25 +53,46 @@ export class SpinGateGame {
       rotation: 0,
       totalTurns: 0,
       visualX: 0,
+      bumpX: 0,
       visualAngle: 0,
       scale: 1
     };
 
     this.gate = null;
     this.nextGateSpec = null;
+    this.nextGateIsOnboardingLane = false;
+    this.lastSpawnedLane = null;
+    this.sameLaneStreak = 0;
     this.gateSpawnTime = 0;
+    this.gateBoost = false;
+    this.wasGateConcealed = false;
     this.ghostHint = null; // ミス時の優しい正解角度ゴースト
+    this.safetyAssistGates = 0; // 3連続ミス救済時の一時カーテン緩和＆操作ガイド
     this.isOnboarding = true;
+    this.isOnboardingLane = false;
 
-    // ポインター・スワイプ追跡
-    this.pointerStart = null;
+    // ポインター・ボタン押下・壁フィードバック状態（ボタンとフィールドスワイプを分離管理）
+    this.activePointer = null;
+    this.buttonPointers = new Map();
+    this.pressedBtn = null;
+    this.pressTimer = 0;
+    this.wallBump = null;
+    this._layoutInitialized = false;
+
     this.pieceY = 0;
+    this.laneBottom = 0;
     this.controlBarY = 0;
 
     this._onPointerDown = this._handlePointerDown.bind(this);
+    this._onPointerMove = this._handlePointerMove.bind(this);
     this._onPointerUp = this._handlePointerUp.bind(this);
+    this._onPointerCancel = this._handlePointerCancel.bind(this);
     this.canvas.addEventListener("pointerdown", this._onPointerDown);
+    this.canvas.addEventListener("pointermove", this._onPointerMove);
     this.canvas.addEventListener("pointerup", this._onPointerUp);
+    this.canvas.addEventListener("pointercancel", this._onPointerCancel);
+    window.addEventListener("pointerup", this._onPointerUp);
+    window.addEventListener("pointercancel", this._onPointerCancel);
 
     this.loop = new GameLoop(canvas, {
       onUpdate: (dt, now) => this._update(dt, now),
@@ -88,11 +115,12 @@ export class SpinGateGame {
   }
 
   _computeLayout(w, h) {
-    this.controlBarY = h - 68;
-    this.pieceY = h - 165;
-    if (this.piece.visualX === 0) {
-      this.piece.visualX = this._laneCenterX(this.piece.lane, w);
-    }
+    const layout = computeSpinGateLayout(w, h);
+    this.controlBarY = layout.controlBarY;
+    this.laneBottom = layout.laneBottom;
+    this.pieceY = layout.pieceY;
+    this._layoutInitialized = true;
+    this.piece.visualX = this._laneCenterX(this.piece.lane, w);
   }
 
   _laneCenterX(laneIndex, w = this.loop.width) {
@@ -101,17 +129,50 @@ export class SpinGateGame {
     return margin + laneW * (laneIndex + 0.5);
   }
 
+  _getControlButtons(w = this.loop.width) {
+    return computeControlButtons(w, this.controlBarY);
+  }
+
   start() {
+    if (this.destroyed) return;
+    this.storage.resetSessionMissStreak?.("spinGate");
     this._spawnNextGate(true);
     this.loop.start();
+  }
+
+  _releasePointerCapture(pointerId) {
+    if (pointerId === null || pointerId === undefined) return;
+    try {
+      if (this.canvas.hasPointerCapture?.(pointerId)) {
+        this.canvas.releasePointerCapture?.(pointerId);
+      }
+    } catch (_) {}
+  }
+
+  _resetPointers() {
+    if (this.activePointer) {
+      this._releasePointerCapture(this.activePointer.id);
+      this.activePointer = null;
+    }
+    for (const pid of this.buttonPointers.keys()) {
+      this._releasePointerCapture(pid);
+    }
+    this.buttonPointers.clear();
+    this.pressedBtn = null;
+    this.pressTimer = 0;
   }
 
   destroy() {
     this.destroyed = true;
     this.timers.forEach((id) => clearTimeout(id));
     this.timers.length = 0;
+    this._resetPointers();
     this.canvas.removeEventListener("pointerdown", this._onPointerDown);
+    this.canvas.removeEventListener("pointermove", this._onPointerMove);
     this.canvas.removeEventListener("pointerup", this._onPointerUp);
+    this.canvas.removeEventListener("pointercancel", this._onPointerCancel);
+    window.removeEventListener("pointerup", this._onPointerUp);
+    window.removeEventListener("pointercancel", this._onPointerCancel);
     this.loop.destroy();
   }
 
@@ -122,18 +183,57 @@ export class SpinGateGame {
     this.timers.push(id);
   }
 
+  _recordSpawnedLane(lane) {
+    if (lane === this.lastSpawnedLane) {
+      this.sameLaneStreak += 1;
+    } else {
+      this.lastSpawnedLane = lane;
+      this.sameLaneStreak = 1;
+    }
+  }
+
   _spawnNextGate(first = false) {
     if (this.destroyed) return;
     const profile = this.storage.getActiveProfile();
     this.params = getSpinGateParams(profile.games.spinGate.skill);
-    this.isOnboarding = first;
 
-    const spec = this.nextGateSpec && !first
-      ? this.nextGateSpec
-      : createGateSpec(this.params, { isOnboarding: first });
+    let spec;
+    if (first) {
+      this.safetyAssistGates = 0;
+      this.isOnboarding = true;
+      this.isOnboardingLane = false;
+      this.lastSpawnedLane = null;
+      this.sameLaneStreak = 0;
+      spec = createGateSpec(this.params, { isOnboarding: true });
+      this._recordSpawnedLane(spec.lane);
 
-    // 先読みゲートを準備
-    this.nextGateSpec = createGateSpec(this.params, { isOnboarding: false });
+      // 2ゲート目は必ず別レーンへ誘導するレーン移動オンボーディング
+      this.nextGateSpec = createGateSpec(this.params, {
+        isOnboardingLane: true,
+        prevLane: spec.lane
+      });
+      this.nextGateIsOnboardingLane = true;
+      this._recordSpawnedLane(this.nextGateSpec.lane);
+    } else {
+      if (this.safetyAssistGates > 0) this.safetyAssistGates -= 1;
+      this.isOnboarding = false;
+      this.isOnboardingLane = Boolean(this.nextGateIsOnboardingLane);
+      this.nextGateIsOnboardingLane = false;
+
+      spec = this.nextGateSpec || createGateSpec(this.params, {
+        prevLane: this.lastSpawnedLane,
+        sameLaneStreak: this.sameLaneStreak
+      });
+      if (!this.nextGateSpec) {
+        this._recordSpawnedLane(spec.lane);
+      }
+
+      this.nextGateSpec = createGateSpec(this.params, {
+        prevLane: this.lastSpawnedLane,
+        sameLaneStreak: this.sameLaneStreak
+      });
+      this._recordSpawnedLane(this.nextGateSpec.lane);
+    }
 
     this.piece.shapeId = spec.shapeId;
     this.piece.color = spec.color;
@@ -153,10 +253,14 @@ export class SpinGateGame {
       color: spec.color,
       lane: spec.lane,
       rotation: spec.targetRotation,
-      y: 78,
+      y: Math.max(46, Math.min(78, this.pieceY - 68)),
       resolved: false,
+      passed: false,
+      passScale: 1,
       fadeAlpha: 1
     };
+    this.gateBoost = false;
+    this.wasGateConcealed = false;
     this.gateSpawnTime = performance.now();
     this._emitProgress();
   }
@@ -172,6 +276,42 @@ export class SpinGateGame {
     }
   }
 
+  _isGateMatched() {
+    return Boolean(
+      this.gate &&
+      !this.gate.resolved &&
+      this.piece.lane === this.gate.lane &&
+      isOrientationMatch(this.gate.shapeId, this.piece.rotation, this.gate.rotation)
+    );
+  }
+
+  _isCurtainActive() {
+    return this.params.curtainOpacity > 0 && !this.isOnboarding && !this.isOnboardingLane;
+  }
+
+  _getCurtainBounds(h = this.loop.height) {
+    return computeCurtainBounds(h, this.params.curtainBottomRatio ?? 0.52);
+  }
+
+  _getEffectiveCurtainOpacity() {
+    if (this.safetyAssistGates > 0) {
+      return Math.min(this.params.curtainOpacity, 0.22);
+    }
+    return this.params.curtainOpacity;
+  }
+
+  _isGateConcealed() {
+    if (!this.gate || !this._isCurtainActive() || this.safetyAssistGates > 0) return false;
+    const bounds = this._getCurtainBounds();
+    return isGateConcealedByCurtain({
+      gateY: this.gate.y,
+      curtainOpacity: this._getEffectiveCurtainOpacity(),
+      curtainTop: bounds.top,
+      curtainBottom: bounds.bottom,
+      gateHalfHeight: 38
+    });
+  }
+
   _rotatePiece() {
     if (this.done || this.destroyed || !this.gate || this.gate.resolved) return;
     this.piece.rotation = (this.piece.rotation + 1) % 4;
@@ -181,82 +321,207 @@ export class SpinGateGame {
     this.fx.ring(this.piece.visualX, this.pieceY, {
       color: this.piece.color,
       startR: 18,
-      endR: 62,
+      endR: 58,
       lineWidth: 3.5,
       life: 0.25
     });
   }
 
   _moveLane(delta) {
-    if (this.done || !this.gate || this.gate.resolved) return;
+    if (this.done || this.destroyed) return;
     const next = Math.max(0, Math.min(this.params.lanes - 1, this.piece.lane + delta));
     if (next !== this.piece.lane) {
       this.piece.lane = next;
+      this.piece.bumpX = 0;
+      this.synth.playSlide();
+    } else {
+      // 端レーン到達時の無音視覚フィードバック（バウンド＋壁ガード発光）
+      this.piece.bumpX = delta * 10;
+      this.wallBump = { side: delta < 0 ? "left" : "right", timer: 0.24 };
+    }
+  }
+
+  _moveLaneTo(targetLane) {
+    if (this.done || this.destroyed) return;
+    const clamped = Math.max(0, Math.min(this.params.lanes - 1, targetLane));
+    if (clamped !== this.piece.lane) {
+      this.piece.lane = clamped;
+      this.piece.bumpX = 0;
       this.synth.playSlide();
     }
   }
 
-  _handlePointerDown(e) {
-    e.preventDefault();
-    this.synth.unlock();
+  _triggerLockBoost() {
+    if (this.done || this.destroyed || !this.gate || this.gate.resolved || this.gateBoost) return;
+    if (!this._isGateMatched() || this._isGateConcealed()) return;
+    this.gateBoost = true;
+    this.fx.ring(this.piece.visualX, this.pieceY, {
+      color: "#34d399",
+      startR: 26,
+      endR: 68,
+      lineWidth: 4,
+      life: 0.22
+    });
+    this.synth.playTap();
+  }
+
+  _pointerPos(e) {
     const rect = this.canvas.getBoundingClientRect();
-    this.pointerStart = {
+    return {
       x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      time: performance.now()
+      y: e.clientY - rect.top
     };
   }
 
-  _handlePointerUp(e) {
+  _handlePointerDown(e) {
+    if (this.done || this.destroyed) return;
     e.preventDefault();
-    if (!this.pointerStart || this.done) return;
+    this.synth.unlock();
 
-    const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const dx = x - this.pointerStart.x;
-    const dy = y - this.pointerStart.y;
-    const dist = Math.hypot(dx, dy);
-    this.pointerStart = null;
+    const pointerId = e.pointerId ?? 0;
+    const { x, y } = this._pointerPos(e);
 
-    // 1. 横スワイプでレーン移動
-    if (dist > 34 && Math.abs(dx) > Math.abs(dy)) {
+    const hitBtn = hitTestControlButton(x, y, this._getControlButtons(this.loop.width));
+    if (hitBtn) {
+      try {
+        this.canvas.setPointerCapture?.(pointerId);
+      } catch (_) {}
+      this.buttonPointers.set(pointerId, hitBtn.id);
+      this.pressedBtn = hitBtn.id;
+      this.pressTimer = 0.14;
+
+      if (hitBtn.id === "left") {
+        this._moveLane(-1);
+      } else if (hitBtn.id === "right") {
+        this._moveLane(1);
+      } else {
+        this._rotatePiece();
+      }
+      return;
+    }
+
+    if (this.activePointer !== null) return;
+
+    try {
+      this.canvas.setPointerCapture?.(pointerId);
+    } catch (_) {}
+
+    this.activePointer = {
+      id: pointerId,
+      type: "field",
+      startX: x,
+      startY: y,
+      lastSwipeX: x,
+      swiped: false
+    };
+  }
+
+  _handlePointerMove(e) {
+    const pointerId = e.pointerId ?? 0;
+    if (this.buttonPointers.has(pointerId)) return;
+    if (!this.activePointer || this.activePointer.id !== pointerId) return;
+    if (this.activePointer.type !== "field" || this.done || this.destroyed) return;
+
+    const { x, y } = this._pointerPos(e);
+    if (!this.activePointer.swiped) {
+      const dx = x - this.activePointer.startX;
+      const dy = y - this.activePointer.startY;
+      if (Math.abs(dx) >= 26 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        this.activePointer.swiped = true;
+        this.activePointer.lastSwipeX = x;
+        this._moveLane(dx > 0 ? 1 : -1);
+      } else if (dy <= -32 && Math.abs(dy) > Math.abs(dx) * 1.3) {
+        if (this._isGateMatched() && !this._isGateConcealed()) {
+          this.activePointer.swiped = true;
+          this._triggerLockBoost();
+        }
+      }
+      return;
+    }
+
+    // 連続横スワイプ（指を離さずそのまま隣レーンへ）
+    const stepDx = x - this.activePointer.lastSwipeX;
+    if (Math.abs(stepDx) >= 56) {
+      this.activePointer.lastSwipeX = x;
+      this._moveLane(stepDx > 0 ? 1 : -1);
+    }
+  }
+
+  _handlePointerUp(e) {
+    const pointerId = e?.pointerId ?? 0;
+    this._releasePointerCapture(pointerId);
+    if (this.buttonPointers.has(pointerId)) {
+      this.buttonPointers.delete(pointerId);
+      return;
+    }
+    if (!this.activePointer || this.activePointer.id !== pointerId) return;
+    e?.preventDefault?.();
+
+    const ptr = this.activePointer;
+    this.activePointer = null;
+    if (ptr.type === "button" || this.done || this.destroyed) return;
+
+    const { x, y } = this._pointerPos(e);
+    if (ptr.swiped) return;
+
+    const dx = x - ptr.startX;
+    const dy = y - ptr.startY;
+
+    // フォールバック横スワイプ（pointermove が飛ばない環境対策）
+    if (Math.abs(dx) >= 26 && Math.abs(dx) > Math.abs(dy) * 1.2) {
       this._moveLane(dx > 0 ? 1 : -1);
       return;
     }
 
-    // 2. 下部コントロールボタン（◀ / ↻ / ▶）判定（5歳児がタップだけで遊べる！）
-    if (y >= this.controlBarY - 38) {
-      const w = this.loop.width;
-      if (x < w * 0.30) {
-        this._moveLane(-1);
-        return;
-      }
-      if (x > w * 0.70) {
-        this._moveLane(1);
-        return;
-      }
-      this._rotatePiece();
+    // フォールバック上向きスワイプ（ロックオン突入）
+    if (dy <= -32 && Math.abs(dy) > Math.abs(dx) * 1.3 && this._isGateMatched() && !this._isGateConcealed()) {
+      this._triggerLockBoost();
       return;
     }
 
-    // 3. フィールド上部のレーンをタップしたら、現在レーンなら回転・他レーンなら移動
-    const margin = 22;
-    const laneW = (this.loop.width - margin * 2) / this.params.lanes;
-    const tappedLane = Math.max(0, Math.min(this.params.lanes - 1, Math.floor((x - margin) / laneW)));
-    if (tappedLane !== this.piece.lane && Math.abs(y - this.pieceY) < 120) {
-      this.piece.lane = tappedLane;
-      this.synth.playSlide();
-    } else {
-      this._rotatePiece();
+    // フィールドタップ（大きいドラッグ後の誤回転を防ぎつつ、y=44..laneBottom の任意高さで移動・回転）
+    if (Math.hypot(dx, dy) < 26 && y >= 44 && y < this.laneBottom) {
+      const margin = 22;
+      const laneW = (this.loop.width - margin * 2) / this.params.lanes;
+      const tappedLane = Math.max(0, Math.min(this.params.lanes - 1, Math.floor((x - margin) / laneW)));
+      if (tappedLane !== this.piece.lane) {
+        this._moveLaneTo(tappedLane);
+      } else if (this._isGateMatched() && !this._isGateConcealed() && Math.abs(y - this.pieceY) < 64) {
+        this._triggerLockBoost();
+      } else {
+        this._rotatePiece();
+      }
+    }
+  }
+
+  _handlePointerCancel(e) {
+    const pointerId = e?.pointerId ?? 0;
+    this._releasePointerCapture(pointerId);
+    if (this.buttonPointers.has(pointerId)) {
+      this.buttonPointers.delete(pointerId);
+      return;
+    }
+    if (this.activePointer && this.activePointer.id === pointerId) {
+      this.activePointer = null;
     }
   }
 
   _update(dt) {
     this.fx.update(dt);
 
-    // ワープ線スピード（コンボで加速！）
-    const speedBoost = 1 + Math.min(this.combo, 6) * 0.14;
+    if (this.pressTimer > 0) {
+      this.pressTimer = Math.max(0, this.pressTimer - dt);
+      if (this.pressTimer === 0) this.pressedBtn = null;
+    }
+
+    if (this.wallBump) {
+      this.wallBump.timer -= dt;
+      if (this.wallBump.timer <= 0) this.wallBump = null;
+    }
+
+    // ワープ線スピード（コンボ・ロックオン突入で加速！）
+    const boostMult = this.gateBoost ? 1.8 : 1;
+    const speedBoost = (1 + Math.min(this.combo, 6) * 0.14) * boostMult;
     for (const line of this.warpLines) {
       line.y += line.speed * speedBoost * dt;
       if (line.y > 1.05) {
@@ -265,9 +530,11 @@ export class SpinGateGame {
       }
     }
 
-    // ピースのスプリング補間（累積回転で高速連打でも常に気持ちよく時計回り）
+    // ピースのスプリング補間
     const targetX = this._laneCenterX(this.piece.lane);
-    this.piece.visualX += (targetX - this.piece.visualX) * Math.min(1, dt * 16);
+    this.piece.visualX += (targetX - this.piece.visualX) * Math.min(1, dt * 18);
+    this.piece.bumpX *= Math.max(0, 1 - dt * 16);
+    if (Math.abs(this.piece.bumpX) < 0.2) this.piece.bumpX = 0;
 
     const targetAngle = this.piece.totalTurns * (Math.PI / 2);
     this.piece.visualAngle += (targetAngle - this.piece.visualAngle) * Math.min(1, dt * 18);
@@ -280,12 +547,27 @@ export class SpinGateGame {
 
     if (!this.gate || this.done) return;
 
-    // ゲート降下（オンボーディング時はゆっくり）
+    // ゲート降下（オンボーディング時はゆっくり、ロックオン突入時は3.2倍速）
     const heightScale = this.loop.height / 640;
-    const speed = (this.isOnboarding ? this.params.fallSpeed * 0.62 : this.params.fallSpeed) * heightScale;
+    const baseSpeed = this.isOnboarding ? this.params.fallSpeed * 0.65 : this.params.fallSpeed;
+    const speed = baseSpeed * (this.gateBoost ? 3.2 : 1) * heightScale;
     this.gate.y += speed * dt;
 
-    if (!this.gate.resolved && this.gate.y >= this.pieceY - 12) {
+    // カーテン下端を抜けてロックオン接続された瞬間の演出
+    const concealedNow = this._isGateConcealed();
+    if (this.wasGateConcealed && !concealedNow && !this.gate.resolved && this._isGateMatched()) {
+      const gx = this._laneCenterX(this.gate.lane);
+      this.fx.ring(gx, this.pieceY, {
+        color: "#34d399",
+        startR: 48,
+        endR: 24,
+        lineWidth: 4,
+        life: 0.22
+      });
+    }
+    this.wasGateConcealed = concealedNow;
+
+    if (!this.gate.resolved && this.gate.y >= this.pieceY) {
       this.gate.resolved = true;
       const reactionMs = performance.now() - this.gateSpawnTime;
       const evalRes = evaluateGatePass(this.piece, this.gate);
@@ -294,6 +576,7 @@ export class SpinGateGame {
       const gx = this._laneCenterX(this.gate.lane);
 
       if (evalRes.passed) {
+        this.gate.passed = true;
         this.sessionHits += 1;
         this.combo += 1;
         this.bestCombo = Math.max(this.bestCombo, this.combo);
@@ -322,11 +605,24 @@ export class SpinGateGame {
         this.synth.playGateClear(this.combo);
       } else {
         this.combo = 0;
-        this.storage.recordAttempt("spinGate", {
+        const ddaRes = this.storage.recordAttempt("spinGate", {
           success: false,
           reactionMs,
           targetMs: this.params.targetReactionMs
         });
+        if (ddaRes) {
+          const prevLanes = this.params.lanes;
+          this.params = getSpinGateParams(ddaRes.skill);
+          if (this.gate && this.gate.lane >= this.params.lanes) {
+            this.params.lanes = prevLanes;
+          } else {
+            this.piece.lane = Math.min(this.piece.lane, this.params.lanes - 1);
+          }
+          if (ddaRes.safetyTriggered) {
+            // 次の1ゲートで記憶カーテン緩和＋一時操作ガイドを有効化
+            this.safetyAssistGates = 2;
+          }
+        }
 
         this.fx.shake(6, 0.18);
         this.fx.ring(gx, this.pieceY, { color: "#fb7185", startR: 15, endR: 75, lineWidth: 4 });
@@ -339,7 +635,7 @@ export class SpinGateGame {
           shapeId: this.gate.shapeId,
           rotation: this.gate.rotation,
           color: this.gate.color,
-          timer: 0.65
+          timer: ddaRes && ddaRes.safetyTriggered ? 1.2 : 0.65
         };
       }
 
@@ -352,16 +648,23 @@ export class SpinGateGame {
       } else {
         this._schedule(() => {
           if (!this.done) this._spawnNextGate(false);
-        }, 460);
+        }, 420);
       }
     }
 
     if (this.gate.resolved) {
-      this.gate.fadeAlpha = Math.max(0, this.gate.fadeAlpha - dt * 5);
+      if (this.gate.passed) {
+        this.gate.fadeAlpha = Math.max(0, this.gate.fadeAlpha - dt * 3.6);
+        this.gate.passScale = Math.max(0.55, this.gate.passScale - dt * 1.25);
+      } else {
+        this.gate.fadeAlpha = Math.max(0, this.gate.fadeAlpha - dt * 5);
+      }
     }
   }
 
   _finishSession() {
+    this.loop.stop();
+    this._resetPointers();
     this.synth.playFanfare();
     const accuracyPct = this.sessionAttempts > 0
       ? Math.round((this.sessionHits / this.sessionAttempts) * 100)
@@ -404,16 +707,39 @@ export class SpinGateGame {
     // レーンガイド
     const margin = 22;
     const laneW = (w - margin * 2) / this.params.lanes;
-    const laneBottom = this.controlBarY - 46;
+    const laneBottom = this.laneBottom;
     for (let i = 0; i < this.params.lanes; i++) {
       const x = margin + i * laneW;
       const isActive = i === this.piece.lane;
-      ctx.fillStyle = isActive ? "rgba(56, 189, 248, 0.09)" : "rgba(255, 255, 255, 0.025)";
+      const isTargetLane = this.isOnboardingLane && this.gate && !this.gate.resolved && i === this.gate.lane && !isActive;
+      ctx.fillStyle = isActive
+        ? "rgba(56, 189, 248, 0.09)"
+        : isTargetLane
+          ? `rgba(253, 224, 71, ${(0.06 + 0.05 * Math.sin(tSec * 6)).toFixed(3)})`
+          : "rgba(255, 255, 255, 0.025)";
       ctx.fillRect(x + 4, 52, laneW - 8, laneBottom - 52);
 
-      ctx.strokeStyle = isActive ? "rgba(56, 189, 248, 0.35)" : "rgba(148, 163, 184, 0.14)";
+      ctx.strokeStyle = isActive
+        ? "rgba(56, 189, 248, 0.35)"
+        : isTargetLane
+          ? "rgba(253, 224, 71, 0.55)"
+          : "rgba(148, 163, 184, 0.14)";
       ctx.lineWidth = 2;
       ctx.strokeRect(x + 4, 52, laneW - 8, laneBottom - 52);
+    }
+
+    // 端レーン壁ガード反応（無音環境用）
+    if (this.wallBump) {
+      const alpha = Math.min(1, this.wallBump.timer / 0.24);
+      const wallX = this.wallBump.side === "left" ? margin + 4 : w - margin - 4;
+      ctx.save();
+      ctx.strokeStyle = `rgba(56, 189, 248, ${(alpha * 0.9).toFixed(2)})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(wallX, Math.max(60, this.pieceY - 56));
+      ctx.lineTo(wallX, Math.min(laneBottom - 8, this.pieceY + 56));
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 先読みプレビュー（DDA高レベル時）
@@ -426,8 +752,8 @@ export class SpinGateGame {
       this._renderGate(ctx, w);
     }
 
-    // 星雲の記憶カーテン（DDA中〜高レベルでゲートを一時的に隠す！）
-    if (this.params.curtainOpacity > 0 && !this.isOnboarding) {
+    // 星雲の記憶カーテン（DDA中〜高レベルでゲートを完全遮蔽）
+    if (this._isCurtainActive()) {
       this._renderMemoryCurtain(ctx, w, h, tSec);
     }
 
@@ -448,43 +774,58 @@ export class SpinGateGame {
       ctx.restore();
     }
 
-    // プレイヤーピース（現在の一致状態でグロー色＋ロックオン光線が変化！）
-    const isMatched = this.gate && !this.gate.resolved &&
-      this.piece.lane === this.gate.lane &&
-      isOrientationMatch(this.gate.shapeId, this.piece.rotation, this.gate.rotation);
+    // プレイヤーピース（遮蔽中はカンニング防止のためロックオン光線と台座緑発光を描画しない）
+    const isMatched = this._isGateMatched();
+    const showLockFeedback = isMatched && !this._isGateConcealed();
 
-    if (isMatched && this.gate.y < this.pieceY - 30) {
+    if (showLockFeedback && this.gate.y < this.pieceY - 30) {
       const gx = this._laneCenterX(this.gate.lane, w);
       ctx.save();
-      const beamGrad = ctx.createLinearGradient(0, this.gate.y + 36, 0, this.pieceY - 36);
-      beamGrad.addColorStop(0, "rgba(52, 211, 153, 0.45)");
+      const beamGrad = ctx.createLinearGradient(0, this.gate.y + 38, 0, this.pieceY - 36);
+      beamGrad.addColorStop(0, this.gateBoost ? "rgba(52, 211, 153, 0.72)" : "rgba(52, 211, 153, 0.45)");
       beamGrad.addColorStop(1, "rgba(52, 211, 153, 0.12)");
       ctx.fillStyle = beamGrad;
-      ctx.fillRect(gx - 28, this.gate.y + 36, 56, Math.max(0, this.pieceY - this.gate.y - 72));
+      ctx.fillRect(gx - 28, this.gate.y + 38, 56, Math.max(0, this.pieceY - this.gate.y - 74));
       ctx.restore();
     }
 
+    const pieceDrawX = this.piece.visualX + this.piece.bumpX;
     ctx.save();
-    ctx.translate(this.piece.visualX, this.pieceY);
+    ctx.translate(pieceDrawX, this.pieceY);
     ctx.scale(this.piece.scale, this.piece.scale);
 
-    // 発光台座
-    ctx.fillStyle = isMatched ? "rgba(52, 211, 153, 0.22)" : "rgba(255, 255, 255, 0.07)";
+    // 発光台座（半径44：scale 1.18でも laneBottom と16px以上の余白を確保）
+    ctx.fillStyle = showLockFeedback ? "rgba(52, 211, 153, 0.24)" : "rgba(255, 255, 255, 0.08)";
     ctx.beginPath();
-    ctx.arc(0, 0, 50, 0, Math.PI * 2);
+    ctx.arc(0, 0, SPINGATE_BASE_RADIUS, 0, Math.PI * 2);
     ctx.fill();
 
     // ピース本体（滑らかな視覚角度で描画）
     this._drawPolyominoSmooth(ctx, 0, 0, this.piece.shapeId, this.piece.visualAngle, 24, this.piece.color);
     ctx.restore();
 
-    // 初回オンボーディング誘導（回転矢印＋指）
+    // 初回オンボーディング誘導／3連続ミス救済時の一時操作ガイド
+    let pulseBtnId = null;
     if (this.isOnboarding && this.gate && !this.gate.resolved && !isMatched) {
-      this._renderOnboardingRotateGuide(ctx, this.piece.visualX, this.pieceY, tSec);
+      this._renderOnboardingRotateGuide(ctx, pieceDrawX, this.pieceY, tSec);
+      pulseBtnId = "rotate";
+    } else if (this.isOnboardingLane && this.gate && !this.gate.resolved && this.piece.lane !== this.gate.lane) {
+      const dir = this.gate.lane > this.piece.lane ? 1 : -1;
+      this._renderOnboardingLaneGuide(ctx, pieceDrawX, this.pieceY, dir, tSec);
+      pulseBtnId = dir < 0 ? "left" : "right";
+    } else if (this.safetyAssistGates > 0 && this.gate && !this.gate.resolved) {
+      if (this.piece.lane !== this.gate.lane) {
+        const dir = this.gate.lane > this.piece.lane ? 1 : -1;
+        this._renderOnboardingLaneGuide(ctx, pieceDrawX, this.pieceY, dir, tSec);
+        pulseBtnId = dir < 0 ? "left" : "right";
+      } else if (!isMatched) {
+        this._renderOnboardingRotateGuide(ctx, pieceDrawX, this.pieceY, tSec);
+        pulseBtnId = "rotate";
+      }
     }
 
     // 下部の大きなノンバーバル操作ボタン（◀ / ↻ / ▶）
-    this._renderControlBar(ctx, w);
+    this._renderControlBar(ctx, w, tSec, pulseBtnId);
 
     this.fx.render(ctx, w, h);
     ctx.restore();
@@ -495,50 +836,67 @@ export class SpinGateGame {
     const laneW = (w - margin * 2) / this.params.lanes;
     const gx = this._laneCenterX(this.gate.lane, w);
     const gy = this.gate.y;
+    const passScale = this.gate.passed ? this.gate.passScale : 1;
 
     ctx.save();
     ctx.globalAlpha = this.gate.fadeAlpha;
+    if (passScale !== 1) {
+      ctx.translate(gx, gy);
+      ctx.scale(passScale, passScale);
+      ctx.translate(-gx, -gy);
+    }
 
-    // ゲートバー全体
-    ctx.fillStyle = "rgba(30, 41, 82, 0.92)";
+    // ゲートバー全体（外枠高さ 92px）
+    ctx.fillStyle = "rgba(30, 41, 82, 0.94)";
     ctx.strokeStyle = this.gate.color;
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.roundRect(margin + 6, gy - 42, w - margin * 2 - 12, 84, 18);
+    ctx.roundRect(margin + 6, gy - 46, w - margin * 2 - 12, 92, 18);
     ctx.fill();
     ctx.stroke();
 
-    // 対象レーンの光る「穴（ターゲットシルエット）」
+    // 対象レーンの光る「穴（高さ 80px で縦3マス形状もゆったり収まる）」
     ctx.fillStyle = "#090d24";
     ctx.beginPath();
-    ctx.roundRect(gx - laneW * 0.42, gy - 36, laneW * 0.84, 72, 14);
+    ctx.roundRect(gx - laneW * 0.43, gy - 40, laneW * 0.86, 80, 14);
     ctx.fill();
 
-    this._drawPolyomino(ctx, gx, gy, this.gate.shapeId, this.gate.rotation, 22, this.gate.color, true);
+    this._drawPolyomino(ctx, gx, gy, this.gate.shapeId, this.gate.rotation, 23, this.gate.color, true);
     ctx.restore();
   }
 
   _renderMemoryCurtain(ctx, w, h, tSec) {
-    const topY = h * 0.36;
-    const curtainH = h * 0.22;
+    const { top: topY, height: curtainH } = this._getCurtainBounds(h);
+    const op = this._getEffectiveCurtainOpacity();
+    const midOp = Math.min(0.98, op + 0.08);
+
     const grad = ctx.createLinearGradient(0, topY, 0, topY + curtainH);
-    const op = this.params.curtainOpacity;
     grad.addColorStop(0, "rgba(88, 28, 135, 0)");
-    grad.addColorStop(0.25, `rgba(109, 40, 217, ${op})`);
-    grad.addColorStop(0.75, `rgba(88, 28, 135, ${op})`);
+    grad.addColorStop(0.15, `rgba(91, 33, 182, ${op})`);
+    grad.addColorStop(0.5, `rgba(59, 20, 110, ${midOp})`);
+    grad.addColorStop(0.85, `rgba(88, 28, 135, ${op})`);
     grad.addColorStop(1, "rgba(88, 28, 135, 0)");
 
     ctx.save();
     ctx.fillStyle = grad;
     ctx.fillRect(16, topY, w - 32, curtainH);
 
-    // 雲のきらめき粒子
+    // 高濃度星雲クラウドと粒子（中央70%でゲートを確実に覆う）
+    ctx.fillStyle = `rgba(76, 29, 149, ${(midOp * 0.72).toFixed(2)})`;
+    for (let i = 0; i < 5; i++) {
+      const cx = 44 + ((w - 88) * i) / 4 + Math.cos(tSec * 1.4 + i) * 8;
+      const cy = topY + curtainH * 0.5 + Math.sin(tSec * 1.8 + i) * 8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.fillStyle = `rgba(233, 213, 255, ${(op * 0.55).toFixed(2)})`;
     for (let i = 0; i < 6; i++) {
       const cx = 40 + ((w - 80) * i) / 5 + Math.sin(tSec * 2 + i) * 10;
       const cy = topY + curtainH * 0.5 + Math.cos(tSec * 2.5 + i) * 12;
       ctx.beginPath();
-      ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 16, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -546,26 +904,39 @@ export class SpinGateGame {
 
   _renderNextPreview(ctx, w) {
     const px = w - 46;
-    const py = 32;
+    const py = 36;
     ctx.save();
-    ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.5)";
+    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(px - 28, py - 24, 56, 48, 12);
+    ctx.roundRect(px - 30, py - 26, 60, 58, 12);
     ctx.fill();
     ctx.stroke();
 
     this._drawPolyomino(
       ctx,
       px,
-      py,
+      py - 5,
       this.nextGateSpec.shapeId,
       this.nextGateSpec.targetRotation,
       9,
       this.nextGateSpec.color,
       false
     );
+
+    // 次レーン位置を示すドットインジケータ
+    const lanes = this.params.lanes;
+    const dotSpacing = lanes === 3 ? 13 : 16;
+    const startX = px - ((lanes - 1) * dotSpacing) / 2;
+    const dotY = py + 21;
+    for (let i = 0; i < lanes; i++) {
+      const active = i === this.nextGateSpec.lane;
+      ctx.fillStyle = active ? this.nextGateSpec.color : "rgba(148, 163, 184, 0.35)";
+      ctx.beginPath();
+      ctx.arc(startX + i * dotSpacing, dotY, active ? 4.2 : 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -631,42 +1002,61 @@ export class SpinGateGame {
     const pulse = 0.65 + 0.35 * Math.sin(tSec * 6);
     ctx.save();
     ctx.strokeStyle = `rgba(253, 224, 71, ${pulse.toFixed(2)})`;
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4.5;
     ctx.beginPath();
-    ctx.arc(x, y, 60, -Math.PI * 0.75, Math.PI * 0.35);
+    // 上〜右側のみの円弧にしてレーン下端・ボタン領域と完全に分離
+    ctx.arc(x, y, 50, -Math.PI * 0.88, Math.PI * 0.12);
     ctx.stroke();
 
-    ctx.font = "34px system-ui, sans-serif";
+    ctx.font = "32px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("👆", x + 36, y + 48 + Math.sin(tSec * 6) * 8);
+    ctx.fillText("👆", x + 44, y - 34 + Math.sin(tSec * 6) * 5);
     ctx.restore();
   }
 
-  _renderControlBar(ctx, w) {
-    const y = this.controlBarY;
-    const btnH = 56;
-    const btns = [
-      { label: "◀", x: w * 0.16, bw: w * 0.24, bg: "rgba(56, 189, 248, 0.22)", border: "#38bdf8" },
-      { label: "↻", x: w * 0.50, bw: w * 0.34, bg: "rgba(253, 224, 71, 0.26)", border: "#fde047" },
-      { label: "▶", x: w * 0.84, bw: w * 0.24, bg: "rgba(56, 189, 248, 0.22)", border: "#38bdf8" }
-    ];
+  _renderOnboardingLaneGuide(ctx, x, y, dir, tSec) {
+    const slide = Math.sin(tSec * 6) * 8;
+    ctx.save();
+    ctx.fillStyle = "rgba(253, 224, 71, 0.95)";
+    ctx.font = "900 28px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(dir > 0 ? "➡" : "⬅", x + dir * 56 + slide * 0.6, y - 16);
+    ctx.restore();
+  }
+
+  _renderControlBar(ctx, w, tSec, pulseBtnId = null) {
+    const btns = this._getControlButtons(w);
+    const pulse = 0.5 + 0.5 * Math.sin(tSec * 7);
 
     for (const b of btns) {
+      const isPressed = this.pressedBtn === b.id;
+      const isPulsing = pulseBtnId === b.id;
+      const pressOffsetY = isPressed ? 2.5 : 0;
+
       ctx.save();
-      ctx.fillStyle = b.bg;
-      ctx.strokeStyle = b.border;
-      ctx.lineWidth = 2.5;
+      if (isPulsing) {
+        ctx.shadowColor = b.border;
+        ctx.shadowBlur = 10 + pulse * 10;
+      }
+
+      ctx.fillStyle = isPressed
+        ? (b.id === "rotate" ? "rgba(253, 224, 71, 0.48)" : "rgba(56, 189, 248, 0.44)")
+        : b.bg;
+      ctx.strokeStyle = isPressed || isPulsing ? "#ffffff" : b.border;
+      ctx.lineWidth = isPressed ? 3.5 : (isPulsing ? 3 + pulse : 2.5);
       ctx.beginPath();
-      ctx.roundRect(b.x - b.bw / 2, y - btnH / 2, b.bw, btnH, 18);
+      ctx.roundRect(b.left, b.top + pressOffsetY, b.bw, b.bh, 18);
       ctx.fill();
       ctx.stroke();
 
+      ctx.shadowBlur = 0;
       ctx.fillStyle = "#ffffff";
       ctx.font = "900 28px system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(b.label, b.x, y + 1);
+      ctx.fillText(b.label, b.x, b.y + 1 + pressOffsetY);
       ctx.restore();
     }
   }

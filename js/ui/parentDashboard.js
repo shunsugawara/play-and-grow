@@ -9,6 +9,7 @@ const HOLD_MS = 1400;
 const RING_CIRCUMFERENCE = 145;
 
 const GAME_LABELS = [
+  { id: "numBeam", name: "NumBeam（数量×10の補数×暗算）", color: "#facc15" },
   { id: "readHop", name: "ReadHop（音読×読解アクション）", color: "#2dd4bf" },
   { id: "hiraganaBeat", name: "HiraganaBeat（ひらがな筆順×リズム）", color: "#fb923c" },
   { id: "kanjiSlash", name: "KanjiSlash（漢字筆順×アクション）", color: "#a78bfa" },
@@ -174,7 +175,7 @@ export class ParentDashboard {
       ctx.fillText(String(val), padL - 6, y);
     });
 
-    // 3ゲームのスキル推移ライン
+    // 全ゲームのスキル推移ライン
     for (const gMeta of GAME_LABELS) {
       const hist = profile.games[gMeta.id]?.history || [];
       if (hist.length === 0) continue;

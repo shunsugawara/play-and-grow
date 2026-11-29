@@ -11,6 +11,20 @@ export const LEARNING_RATE_DOWN = 0.50;
 export const SAFETY_DROP_STREAK = 3;
 export const SAFETY_DROP_AMOUNT = 0.50;
 
+export const GAME_DDA_WEIGHTS = Object.freeze({
+  starStep: 1.0,
+  readHop: 1.0,
+  spinGate: 0.75,
+  orbitCatch: 0.65,
+  numBeam: 0.65,
+  hiraganaBeat: 0.35,
+  kanjiSlash: 0.35
+});
+
+export function getGameDDAWeight(gameId) {
+  return GAME_DDA_WEIGHTS[gameId] ?? 1.0;
+}
+
 export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
@@ -19,30 +33,40 @@ export function round2(value) {
   return Math.round(value * 100) / 100;
 }
 
+function finiteOr(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 /**
  * 1回の試行（ヒットまたはミス）に基づき、新しいDDA状態を純粋に算出する。
  * @param {object} current - { skill, streak, missStreak, hits, misses, avgReactionMs, bestCombo }
- * @param {object} outcome - { success: boolean, reactionMs?: number, targetMs?: number }
+ * @param {object} outcome - { success: boolean, reactionMs?: number, targetMs?: number, weight?: number }
  * @returns {object} 更新後の状態と safetyTriggered フラグ
  */
 export function updateDDAState(current, outcome) {
-  const prevSkill = clamp(Number(current.skill ?? 2.0), SKILL_MIN, SKILL_MAX);
-  const prevStreak = Math.max(0, Number(current.streak ?? 0));
-  const prevMissStreak = Math.max(0, Number(current.missStreak ?? 0));
-  const prevHits = Math.max(0, Number(current.hits ?? 0));
-  const prevMisses = Math.max(0, Number(current.misses ?? 0));
-  const prevAvgMs = Math.max(0, Number(current.avgReactionMs ?? 0));
-  const prevBestCombo = Math.max(0, Number(current.bestCombo ?? 0));
+  const safeCurrent = current && typeof current === "object" ? current : {};
+  const safeOutcome = outcome && typeof outcome === "object" ? outcome : {};
 
-  const targetMs = Math.max(300, Number(outcome.targetMs ?? 1500));
-  const reactionMs = Math.max(100, Number(outcome.reactionMs ?? targetMs));
+  const prevSkill = clamp(finiteOr(safeCurrent.skill, 2.0), SKILL_MIN, SKILL_MAX);
+  const prevStreak = Math.max(0, finiteOr(safeCurrent.streak, 0));
+  const prevMissStreak = Math.max(0, finiteOr(safeCurrent.missStreak, 0));
+  const prevHits = Math.max(0, finiteOr(safeCurrent.hits, 0));
+  const prevMisses = Math.max(0, finiteOr(safeCurrent.misses, 0));
+  const prevAvgMs = Math.max(0, finiteOr(safeCurrent.avgReactionMs, 0));
+  const prevBestCombo = Math.max(0, finiteOr(safeCurrent.bestCombo, 0));
 
-  if (outcome.success) {
+  const targetMs = Math.max(300, finiteOr(safeOutcome.targetMs, 1500));
+  const reactionMs = Math.max(100, finiteOr(safeOutcome.reactionMs, targetMs));
+  const rawWeight = Number(safeOutcome.weight);
+  const weight = Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : 1.0;
+
+  if (safeOutcome.success) {
     const streak = prevStreak + 1;
     const speedRatio = clamp((targetMs - reactionMs) / targetMs, -0.3, 1.0);
     const streakBonus = (0.15 * Math.min(streak, 4)) / 4;
     const perf = 0.50 + 0.40 * speedRatio + streakBonus;
-    const nextSkill = round2(clamp(prevSkill + LEARNING_RATE_UP * perf, SKILL_MIN, SKILL_MAX));
+    const nextSkill = round2(clamp(prevSkill + LEARNING_RATE_UP * perf * weight, SKILL_MIN, SKILL_MAX));
 
     const hits = prevHits + 1;
     const avgReactionMs = prevHits === 0
@@ -63,11 +87,12 @@ export function updateDDAState(current, outcome) {
 
   const missStreak = prevMissStreak + 1;
   const missPenalty = -(0.60 + 0.25 * Math.min(missStreak - 1, 2));
-  const safetyTriggered = missStreak >= SAFETY_DROP_STREAK;
-  const safetyDrop = safetyTriggered ? SAFETY_DROP_AMOUNT : 0;
+  // 3連続・6連続…の周期のみ1回発動し、4〜5連続ミス時の連続暴落を防止
+  const safetyTriggered = missStreak >= SAFETY_DROP_STREAK && missStreak % SAFETY_DROP_STREAK === 0;
+  const safetyDrop = safetyTriggered ? SAFETY_DROP_AMOUNT * weight : 0;
 
   const nextSkill = round2(
-    clamp(prevSkill + LEARNING_RATE_DOWN * missPenalty - safetyDrop, SKILL_MIN, SKILL_MAX)
+    clamp(prevSkill + LEARNING_RATE_DOWN * missPenalty * weight - safetyDrop, SKILL_MIN, SKILL_MAX)
   );
 
   return {
@@ -86,7 +111,7 @@ export function updateDDAState(current, outcome) {
  * Game 1: StarStep（記憶 × リズム空間ホップ）パラメータ算出
  */
 export function getStarStepParams(skill) {
-  const s = clamp(Number(skill ?? 1.5), SKILL_MIN, SKILL_MAX);
+  const s = clamp(finiteOr(skill, 1.5), SKILL_MIN, SKILL_MAX);
   const u = s / SKILL_MAX;
 
   const gridSize = s >= 6.5 ? 4 : 3;
@@ -114,13 +139,19 @@ export function getStarStepParams(skill) {
  * Game 2: SpinGate（空間回転 × 並行記憶アクション）パラメータ算出
  */
 export function getSpinGateParams(skill) {
-  const s = clamp(Number(skill ?? 1.5), SKILL_MIN, SKILL_MAX);
+  const s = clamp(finiteOr(skill, 1.5), SKILL_MIN, SKILL_MAX);
   const u = s / SKILL_MAX;
 
   const lanes = s >= 3.0 ? 3 : 2;
   const fallSpeed = Math.round(85 + 130 * u); // px/sec (論理高さ640px基準)
   const shapeTier = s < 3.0 ? 1 : (s < 6.5 ? 2 : 3);
-  const curtainOpacity = s < 3.5 ? 0 : round2(clamp((s - 3.5) / 6.5, 0.15, 0.92));
+  // 5歳〜7歳境界の急激なジャンプを防ぎ、2.5..4.5で連続立ち上げ（4.5時は0.55以上を維持）
+  const curtainOpacity = s <= 2.5
+    ? 0
+    : s < 4.5
+      ? round2(((s - 2.5) / 2.0) * 0.55)
+      : round2(clamp(0.55 + ((s - 4.5) / 5.5) * 0.43, 0.55, 0.98));
+  const curtainBottomRatio = s < 3.5 ? 0.48 : round2(clamp(0.48 + ((s - 3.5) / 6.5) * 0.10, 0.48, 0.58));
   const previewNext = s >= 6.0;
   const targetReactionMs = Math.round(2400 - 1000 * u);
 
@@ -130,6 +161,7 @@ export function getSpinGateParams(skill) {
     fallSpeed,
     shapeTier,
     curtainOpacity,
+    curtainBottomRatio,
     previewNext,
     targetReactionMs
   };
@@ -139,7 +171,7 @@ export function getSpinGateParams(skill) {
  * Game 3: OrbitCatch（軌道予測 × 順序記憶キャッチ）パラメータ算出
  */
 export function getOrbitCatchParams(skill) {
-  const s = clamp(Number(skill ?? 1.5), SKILL_MIN, SKILL_MAX);
+  const s = clamp(finiteOr(skill, 1.5), SKILL_MIN, SKILL_MAX);
   const u = s / SKILL_MAX;
 
   const ballSpeed = Math.round(150 + 200 * u); // px/sec
@@ -168,15 +200,17 @@ export function getOrbitCatchParams(skill) {
  * Game 4/5: HiraganaBeat & KanjiSlash（書き順なぞり × リズムアクション）パラメータ算出
  */
 export function getTraceRhythmParams(skill) {
-  const s = clamp(Number(skill ?? 1.5), SKILL_MIN, SKILL_MAX);
+  const s = clamp(finiteOr(skill, 1.5), SKILL_MIN, SKILL_MAX);
   const u = s / SKILL_MAX;
 
   const bpm = Math.round(78 + 38 * u); // 78..116
-  const tolerance = round2(clamp(0.18 - 0.055 * u, 0.125, 0.18));
+  // 高DDA時は記憶なぞり（心眼スラッシュ）に移行するため許容幅下限を 0.145 へ緩和
+  const tolerance = Math.round(clamp(0.18 - 0.035 * u, 0.145, 0.18) * 1000) / 1000;
   const maxTier = s >= 3.2 ? 2 : 1;
   const ghostGuide = s >= 6.0;
+  const memoryNoHint = s >= 8.0;
   const guideOpacity = ghostGuide ? round2(clamp(0.45 - (s - 6.0) * 0.07, 0.16, 0.45)) : 0.85;
-  const targetReactionMs = Math.round(2400 - 1100 * u);
+  const targetReactionMs = Math.round(3200 - 1200 * u);
 
   return {
     skill: s,
@@ -185,6 +219,7 @@ export function getTraceRhythmParams(skill) {
     tolerance,
     maxTier,
     ghostGuide,
+    memoryNoHint,
     guideOpacity,
     targetReactionMs
   };
@@ -194,11 +229,14 @@ export function getTraceRhythmParams(skill) {
  * Game 6: ReadHop（よんで ぴょん！音読×読解アクション）パラメータ算出
  */
 export function getReadHopParams(skill) {
-  const s = clamp(Number(skill ?? 1.5), SKILL_MIN, SKILL_MAX);
+  const s = clamp(finiteOr(skill, 1.5), SKILL_MIN, SKILL_MAX);
   const u = s / SKILL_MAX;
 
   const maxTier = s < 2.8 ? 1 : (s < 5.8 ? 2 : 3);
-  const rubyOpacity = s >= 8.0 ? 0.45 : 0.95;
+  // 段階的フェード（4.0以下は0.95固定、4.0..8.5で0.95→0.45へ連続減衰）
+  const rubyOpacity = s <= 4.0
+    ? 0.95
+    : round2(clamp(0.95 - ((s - 4.0) / 4.5) * 0.50, 0.45, 0.95));
   const bubbleFloatSpeed = round2(1.6 + 1.4 * u);
   const targetReactionMs = Math.round(2800 - 1100 * u);
 
@@ -212,30 +250,93 @@ export function getReadHopParams(skill) {
 }
 
 /**
+ * Game 7: NumBeam（かずの びーむ！数量感覚・10の補数・さくらんぼ計算アクション）パラメータ算出
+ */
+export function getNumBeamParams(skill) {
+  const s = clamp(finiteOr(skill, 1.5), SKILL_MIN, SKILL_MAX);
+  const u = s / SKILL_MAX;
+
+  const tier = s < 2.5 ? 1 : (s < 4.2 ? 2 : (s < 6.8 ? 3 : 4));
+  const mode = tier === 1 ? "subitize" : (tier === 2 ? "make10" : (tier === 3 ? "carryAdd" : "borrowSub"));
+  const maxTarget = tier === 1 ? 5 : (tier === 2 ? 10 : 18);
+  const orbCount = s < 2.2 ? 3 : (s < 5.5 ? 4 : 5);
+  const allowMerge = s >= 1.8;
+  const showDotsOnOrb = s < 3.8 ? "full" : (s < 6.5 ? "partial" : "none");
+  const dotOpacity = s < 3.8
+    ? 1.0
+    : s < 6.5
+      ? round2(clamp(1.0 - ((s - 3.8) / 2.7) * 0.55, 0.45, 1.0))
+      : 0;
+  const showTenFrame = s < 7.8;
+  const fallSpeed = Math.round(26 + 34 * u); // px/sec (論理高さ640px基準)
+  const targetReactionMs = Math.round(4200 - 1600 * u);
+
+  return {
+    skill: s,
+    tier,
+    mode,
+    maxTarget,
+    orbCount,
+    allowMerge,
+    showDotsOnOrb,
+    dotOpacity,
+    showTenFrame,
+    fallSpeed,
+    targetReactionMs
+  };
+}
+
+/**
  * 保護者ダッシュボード用の2大認知ドメインスコア（0..100）を算出する。
  */
 export function computeDomainScores(gamesMap) {
-  const star = clamp(Number(gamesMap?.starStep?.skill ?? 1.5), SKILL_MIN, SKILL_MAX);
-  const spin = clamp(Number(gamesMap?.spinGate?.skill ?? 1.5), SKILL_MIN, SKILL_MAX);
-  const orbit = clamp(Number(gamesMap?.orbitCatch?.skill ?? 1.5), SKILL_MIN, SKILL_MAX);
+  const star = clamp(finiteOr(gamesMap?.starStep?.skill, 1.5), SKILL_MIN, SKILL_MAX);
+  const spin = clamp(finiteOr(gamesMap?.spinGate?.skill, 1.5), SKILL_MIN, SKILL_MAX);
+  const orbit = clamp(finiteOr(gamesMap?.orbitCatch?.skill, 1.5), SKILL_MIN, SKILL_MAX);
 
   const hasTrace = gamesMap?.hiraganaBeat !== undefined || gamesMap?.kanjiSlash !== undefined;
-  if (!hasTrace) {
-    const spatial = Math.round((0.40 * spin + 0.35 * orbit + 0.25 * star) * 10);
-    const workingMemory = Math.round((0.45 * star + 0.30 * orbit + 0.25 * spin) * 10);
+  const hasRead = gamesMap?.readHop !== undefined;
+  const hasNumBeam = gamesMap?.numBeam !== undefined;
+
+  let baseSpatial;
+  let baseWM;
+
+  if (!hasTrace && !hasRead) {
+    baseSpatial = 0.40 * spin + 0.35 * orbit + 0.25 * star;
+    baseWM = 0.45 * star + 0.30 * orbit + 0.25 * spin;
+  } else {
+    const hira = clamp(finiteOr(gamesMap?.hiraganaBeat?.skill, 1.5), SKILL_MIN, SKILL_MAX);
+    const kanji = clamp(finiteOr(gamesMap?.kanjiSlash?.skill, 1.5), SKILL_MIN, SKILL_MAX);
+    const traceAvg = (hira + kanji) / 2;
+
+    if (!hasRead) {
+      // なぞり書き（字形空間把握＋筆順の順序記憶）を両ドメインへ統合
+      baseSpatial = 0.32 * spin + 0.28 * orbit + 0.20 * star + 0.20 * traceAvg;
+      baseWM = 0.35 * star + 0.25 * orbit + 0.20 * spin + 0.20 * traceAvg;
+    } else {
+      const read = clamp(finiteOr(gamesMap?.readHop?.skill, 1.5), SKILL_MIN, SKILL_MAX);
+      if (!hasTrace) {
+        baseSpatial = 0.36 * spin + 0.32 * orbit + 0.22 * star + 0.10 * read;
+        baseWM = 0.36 * star + 0.24 * orbit + 0.20 * spin + 0.20 * read;
+      } else {
+        // 全6ゲーム統合（readHopの音読・読解記憶をワーキングメモリ中心に反映）
+        baseSpatial = 0.30 * spin + 0.25 * orbit + 0.18 * star + 0.17 * traceAvg + 0.10 * read;
+        baseWM = 0.30 * star + 0.20 * orbit + 0.15 * spin + 0.15 * traceAvg + 0.20 * read;
+      }
+    }
+  }
+
+  if (!hasNumBeam) {
     return {
-      spatial: clamp(spatial, 0, 100),
-      workingMemory: clamp(workingMemory, 0, 100)
+      spatial: clamp(Math.round(baseSpatial * 10), 0, 100),
+      workingMemory: clamp(Math.round(baseWM * 10), 0, 100)
     };
   }
 
-  const hira = clamp(Number(gamesMap?.hiraganaBeat?.skill ?? 1.5), SKILL_MIN, SKILL_MAX);
-  const kanji = clamp(Number(gamesMap?.kanjiSlash?.skill ?? 1.5), SKILL_MIN, SKILL_MAX);
-  const traceAvg = (hira + kanji) / 2;
-
-  // なぞり書き（字形空間把握＋筆順の順序記憶）を両ドメインへ統合
-  const spatial = Math.round((0.32 * spin + 0.28 * orbit + 0.20 * star + 0.20 * traceAvg) * 10);
-  const workingMemory = Math.round((0.35 * star + 0.25 * orbit + 0.20 * spin + 0.20 * traceAvg) * 10);
+  // NumBeam（暗算・補数保持をワーキングメモリへ、ドット配列・10フレーム構造把握を空間認識へ反映）
+  const numBeam = clamp(finiteOr(gamesMap?.numBeam?.skill, 1.5), SKILL_MIN, SKILL_MAX);
+  const spatial = Math.round((0.88 * baseSpatial + 0.12 * numBeam) * 10);
+  const workingMemory = Math.round((0.82 * baseWM + 0.18 * numBeam) * 10);
 
   return {
     spatial: clamp(spatial, 0, 100),

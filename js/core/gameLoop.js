@@ -13,6 +13,7 @@ export class GameLoop {
 
     this.rafId = null;
     this.running = false;
+    this.destroyed = false;
     this.lastTime = 0;
     this.hitStopTimer = 0;
     this.width = 0;
@@ -21,19 +22,37 @@ export class GameLoop {
 
     this._boundFrame = this._frame.bind(this);
     this._boundResize = this.resize.bind(this);
+    this._resizeObserver = null;
+    this._visualViewport = null;
 
-    window.addEventListener("resize", this._boundResize);
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("resize", this._boundResize);
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
+        this._visualViewport = window.visualViewport;
+        this._visualViewport.addEventListener("resize", this._boundResize);
+      }
+    }
+    if (typeof ResizeObserver !== "undefined" && this.canvas?.parentElement) {
+      this._resizeObserver = new ResizeObserver(() => {
+        if (!this.destroyed) this.resize();
+      });
+      this._resizeObserver.observe(this.canvas.parentElement);
+    }
     this.resize();
   }
 
   resize() {
+    if (this.destroyed) return;
     const rect = this.canvas.parentElement
       ? this.canvas.parentElement.getBoundingClientRect()
-      : { width: window.innerWidth, height: window.innerHeight };
+      : {
+          width: typeof window !== "undefined" ? window.innerWidth : 360,
+          height: typeof window !== "undefined" ? window.innerHeight : 600
+        };
 
-    const cssW = Math.max(300, Math.floor(rect.width));
-    const cssH = Math.max(400, Math.floor(rect.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const cssW = Math.max(200, Math.floor(rect.width || 0));
+    const cssH = Math.max(200, Math.floor(rect.height || 0));
+    const dpr = Math.min((typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1, 2.5);
 
     this.width = cssW;
     this.height = cssH;
@@ -56,7 +75,7 @@ export class GameLoop {
   }
 
   start() {
-    if (this.running) return;
+    if (this.running || this.destroyed) return;
     this.running = true;
     this.lastTime = performance.now();
     this.rafId = requestAnimationFrame(this._boundFrame);
@@ -71,12 +90,23 @@ export class GameLoop {
   }
 
   destroy() {
+    this.destroyed = true;
     this.stop();
-    window.removeEventListener("resize", this._boundResize);
+    if (typeof window !== "undefined" && window.removeEventListener) {
+      window.removeEventListener("resize", this._boundResize);
+    }
+    if (this._visualViewport && typeof this._visualViewport.removeEventListener === "function") {
+      this._visualViewport.removeEventListener("resize", this._boundResize);
+    }
+    this._visualViewport = null;
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
   }
 
   _frame(now) {
-    if (!this.running) return;
+    if (!this.running || this.destroyed) return;
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
     // タブ復帰時の巨大デルタを0.05秒にキャップ
@@ -88,10 +118,14 @@ export class GameLoop {
       this.onUpdate(dt, now);
     }
 
+    if (!this.running || this.destroyed) return;
+
     if (this.onRender) {
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       this.onRender(this.ctx, this.width, this.height, now);
     }
+
+    if (!this.running || this.destroyed) return;
 
     this.rafId = requestAnimationFrame(this._boundFrame);
   }

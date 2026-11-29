@@ -10,8 +10,8 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
   <link rel="apple-touch-icon" href="./assets/icon.svg">
-  <link rel="stylesheet" href="./css/tokens.css?v=7">
-  <link rel="stylesheet" href="./css/style.css?v=7">
+  <link rel="stylesheet" href="./css/tokens.css?v=9">
+  <link rel="stylesheet" href="./css/style.css?v=9">
 </head>
 <body>
   <div class="home-bg-decor" aria-hidden="true">
@@ -21,7 +21,7 @@
   </div>
 
   <div class="app-root">
-    <!-- 1. ホームメニュー画面（明るくリッチ＆スマホ完全最適化） -->
+    <!-- 1. ホームメニュー画面（明るくリッチ＆スマホ375x667最適化） -->
     <section id="screen-home" class="screen active" aria-label="ホーム">
       <header class="home-topbar">
         <div class="brand-pill">
@@ -30,7 +30,7 @@
         </div>
 
         <div class="top-tools">
-          <button id="btn-sound" class="round-tool-btn is-muted" type="button" aria-label="おとのオン・オフ">
+          <button id="btn-sound" class="round-tool-btn is-muted" type="button" aria-label="おと オフ（タップでオン）" aria-pressed="false">
             🔇
           </button>
           <button id="btn-parent-hold" class="round-tool-btn parent-hold-btn" type="button" aria-label="おとな用（長押し）" title="1.5秒長押しで保護者ダッシュボード">
@@ -61,17 +61,18 @@
 
         <!-- たまご＆ルミーズ図鑑カード -->
         <button id="btn-open-collection" class="egg-banner" type="button" aria-label="ルミーズ図鑑をひらく">
-          <div id="home-egg-icon" class="egg-icon-wrap" aria-hidden="true">🥚</div>
+          <div id="home-egg-icon" class="egg-icon-wrap" aria-hidden="true"></div>
           <div class="egg-progress-area">
             <div class="egg-title-row">
               <span class="egg-title">るみーず ずかん</span>
+              <span id="home-egg-remaining" class="egg-remaining-pill">あと ★5こ！</span>
             </div>
             <div id="home-egg-dots" class="egg-dots"></div>
           </div>
           <span class="egg-go-pill">みる ▶</span>
         </button>
 
-        <!-- 3つの統合型ミニゲームカード -->
+        <!-- 年齢適応ミニゲームグリッド（おすすめ1枚＋2列コンパクト） -->
         <div id="game-cards" class="game-cards"></div>
       </main>
     </section>
@@ -84,7 +85,7 @@
         </button>
         <div id="hud-progress" class="hud-progress" aria-label="しんこう"></div>
         <div id="hud-combo" class="hud-combo" aria-label="コンボ"></div>
-        <button id="btn-game-sound" class="round-tool-btn is-muted" type="button" aria-label="おとのオン・オフ">
+        <button id="btn-game-sound" class="round-tool-btn is-muted" type="button" aria-label="おと オフ（タップでオン）" aria-pressed="false">
           🔇
         </button>
       </div>
@@ -102,12 +103,28 @@
         <h2 class="collection-title">📖 るみーず ずかん</h2>
         <div id="collection-count-badge" class="collection-badge">✨ 0 / 18</div>
       </div>
+      <p id="collection-hint-banner" class="collection-hint-banner">タップで なまえと とくちょうが みえるよ！</p>
       <div id="collection-grid" class="collection-grid"></div>
     </section>
   </div>
 
+  <!-- ルミーズ詳細＆お気に入りミニシート -->
+  <div id="overlay-creature" class="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="creature-modal-name" hidden>
+    <div class="creature-modal">
+      <button id="btn-creature-close" class="round-tool-btn creature-modal-close" type="button" aria-label="とじる">✕</button>
+      <button id="creature-modal-art" class="creature-modal-art" type="button" aria-label="ルミをタッチ"></button>
+      <h3 id="creature-modal-name" class="creature-modal-name">ぴょんルミ</h3>
+      <p id="creature-modal-desc" class="creature-modal-desc"></p>
+      <div class="creature-modal-actions">
+        <button id="btn-creature-favorite" class="creature-fav-btn" type="button">
+          💛 ホームの あいぼうにする
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- リザルト＆たまご孵化オーバーレイ -->
-  <div id="overlay-result" class="overlay-backdrop" role="dialog" aria-modal="true" hidden>
+  <div id="overlay-result" class="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="result-message" hidden>
     <div class="result-panel">
       <div id="result-stars-row" class="result-stars-row" aria-label="かくとくスター">
         <span class="result-star">⭐</span>
@@ -115,22 +132,35 @@
         <span class="result-star">⭐</span>
       </div>
 
+      <p id="result-message" class="result-message">すごーい！</p>
+
       <div id="hatch-box" class="hatch-box" hidden>
-        <div style="font-size:1.35rem;font-weight:900;color:#5b21b6;">🎉 🥚 ➔ ✨</div>
+        <div id="hatch-badge" class="hatch-badge">🎉 あたらしい なかま！</div>
         <div id="hatch-creature-wrap" class="hatch-creature-wrap"></div>
+        <div id="hatch-creature-name" class="hatch-creature-name"></div>
+        <div id="hatch-creature-desc" class="hatch-creature-desc"></div>
       </div>
 
       <div id="result-egg-progress" class="result-egg-progress">
-        <span aria-hidden="true">🥚</span>
-        <div id="result-egg-dots" class="egg-dots"></div>
+        <div id="result-egg-icon" class="result-egg-icon" aria-hidden="true"></div>
+        <div class="result-egg-meta">
+          <div id="result-egg-dots" class="egg-dots"></div>
+          <span id="result-egg-remaining" class="result-egg-remaining"></span>
+        </div>
       </div>
 
       <div class="result-btn-row">
         <button id="btn-result-home" class="big-icon-btn secondary" type="button" aria-label="ホームへ">
-          🏠
+          <span class="btn-emoji" aria-hidden="true">🏠</span>
+          <span class="btn-label">ホーム</span>
         </button>
-        <button id="btn-result-replay" class="big-icon-btn primary" type="button" aria-label="もういちど">
-          ↻
+        <button id="btn-result-collection" class="big-icon-btn collection" type="button" aria-label="ずかんをみる">
+          <span class="btn-emoji" aria-hidden="true">📖</span>
+          <span class="btn-label">ずかん</span>
+        </button>
+        <button id="btn-result-replay" class="big-icon-btn primary" type="button" aria-label="もういちどあそぶ">
+          <span class="btn-emoji" aria-hidden="true">▶</span>
+          <span class="btn-label">もういちど</span>
         </button>
       </div>
     </div>
@@ -175,6 +205,8 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=7"></script>
+  <div id="sound-toast" class="sound-toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./js/main.js?v=9"></script>
 </body>
 </html>

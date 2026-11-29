@@ -1,9 +1,10 @@
 /**
  * ホーム画面ビュー（明るくリッチなモバイルファーストUI）
- * 動くSVGマスコット・プロファイル切替・たまご進捗・3つの立体ゲームカードを描画。
+ * 動くSVGマスコット・プロファイル切替・たまご進捗・年齢適応ゲームカードを描画。
  */
 import { PROFILES, EGG_GOAL } from "../core/storage.js";
 import { CREATURES, getCreatureById, renderCreatureSVG } from "../core/creatures.js";
+import { spawnTapReaction } from "./visualFeedback.js";
 
 const PROFILE_MASCOTS = {
   chick: "lumi_comet",
@@ -11,13 +12,54 @@ const PROFILE_MASCOTS = {
   cat: "lumi_cat"
 };
 
+const PROFILE_GAME_PLAN = {
+  chick: {
+    order: ["hiraganaBeat", "numBeam", "starStep", "spinGate", "orbitCatch", "readHop", "kanjiSlash"],
+    badge: "🐣 5さいにおすすめ"
+  },
+  fox: {
+    order: ["readHop", "numBeam", "kanjiSlash", "orbitCatch", "spinGate", "hiraganaBeat", "starStep"],
+    badge: "🦊 7さいにおすすめ"
+  },
+  cat: {
+    order: ["numBeam", "starStep", "readHop", "spinGate", "hiraganaBeat", "orbitCatch", "kanjiSlash"],
+    badge: "🐱 にんき No.1"
+  }
+};
+
 const GAME_CARDS_META = [
+  {
+    id: "numBeam",
+    name: "かずの びーむ！",
+    cardClass: "card-numbeam",
+    tagIcons: "🔢 ➔ ⚡",
+    ariaLabel: "かずのびーむ（数量・10の補数・ビームアクション）",
+    svg: `
+      <svg viewBox="0 0 80 80" class="card-visual-svg" aria-hidden="true">
+        <rect x="10" y="10" width="60" height="26" rx="7" fill="#1e295a" stroke="#fde047" stroke-width="2.5"/>
+        <circle cx="19" cy="18" r="3.4" fill="#38bdf8"/>
+        <circle cx="29.5" cy="18" r="3.4" fill="#38bdf8"/>
+        <circle cx="40" cy="18" r="3.4" fill="#38bdf8"/>
+        <circle cx="50.5" cy="18" r="3.4" fill="#38bdf8"/>
+        <circle cx="61" cy="18" r="3.4" fill="#38bdf8"/>
+        <circle cx="19" cy="28" r="3.4" fill="#38bdf8"/>
+        <circle cx="29.5" cy="28" r="3.4" fill="#38bdf8"/>
+        <circle cx="40" cy="28" r="3.4" fill="none" stroke="#fde047" stroke-width="1.8" stroke-dasharray="2 2"/>
+        <circle cx="50.5" cy="28" r="3.4" fill="none" stroke="#fde047" stroke-width="1.8" stroke-dasharray="2 2"/>
+        <circle cx="61" cy="28" r="3.4" fill="none" stroke="#fde047" stroke-width="1.8" stroke-dasharray="2 2"/>
+        <line x1="40" y1="54" x2="40" y2="36" stroke="#fde047" stroke-width="6" stroke-linecap="round" opacity="0.45"/>
+        <line x1="40" y1="54" x2="40" y2="36" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round"/>
+        <circle cx="40" cy="60" r="12" fill="#fde047" stroke="#ffffff" stroke-width="2.2"/>
+        <text x="40" y="64.5" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="900">3</text>
+      </svg>
+    `
+  },
   {
     id: "readHop",
     name: "よんで ぴょん！",
     cardClass: "card-read",
     tagIcons: "📖 ➔ 🐾",
-    ariaLabel: "よんでぴょん（小学1年生の音読と読解アクション）",
+    ariaLabel: "よんでぴょん（音読と読解アクション）",
     svg: `
       <svg viewBox="0 0 80 80" class="card-visual-svg" aria-hidden="true">
         <path d="M12 56 Q26 50 40 56 Q54 50 68 56 L68 24 Q54 18 40 24 Q26 18 12 24 Z" fill="#1e3a8a" stroke="#7dd3fc" stroke-width="2.5"/>
@@ -119,6 +161,31 @@ const GAME_CARDS_META = [
   }
 ];
 
+export function renderEggSVG(progress, goal = EGG_GOAL) {
+  const step = Math.max(0, Math.min(goal, progress));
+  const crack1 = step >= 2
+    ? `<path d="M23 16 L20 22 L25 26" fill="none" stroke="#92400e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
+    : "";
+  const crack2 = step >= 3
+    ? `<path d="M25 26 L22 31 L27 34 M20 22 L15 24" fill="none" stroke="#92400e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
+    : "";
+  const glow = step >= goal - 1
+    ? `<circle cx="10" cy="12" r="2.2" fill="#f59e0b"/><circle cx="38" cy="14" r="2" fill="#ec4899"/><path d="M35 28 L37 32 L41 33 L37 34 L35 38 L33 34 L29 33 L33 32 Z" fill="#facc15"/>`
+    : "";
+
+  return `
+    <svg viewBox="0 0 48 48" class="egg-svg" aria-hidden="true">
+      <ellipse cx="24" cy="26" rx="14" ry="17" fill="#fffbeb" stroke="#f59e0b" stroke-width="2.5"/>
+      <ellipse cx="19" cy="20" rx="3.5" ry="6" transform="rotate(-18 19 20)" fill="#ffffff" opacity="0.9"/>
+      <circle cx="30" cy="31" r="2.8" fill="#fde047" opacity="0.85"/>
+      <circle cx="17" cy="33" r="2" fill="#fbcfe8" opacity="0.9"/>
+      ${crack1}
+      ${crack2}
+      ${glow}
+    </svg>
+  `;
+}
+
 export function renderEggDots(container, progress) {
   container.innerHTML = "";
   for (let i = 0; i < EGG_GOAL; i++) {
@@ -127,6 +194,10 @@ export function renderEggDots(container, progress) {
     dot.textContent = i < progress ? "★" : "";
     container.appendChild(dot);
   }
+}
+
+function formatGrowthRank(litBars) {
+  return litBars >= 5 ? `👑 ${litBars}` : `⭐ ${litBars}`;
 }
 
 export class HomeView {
@@ -139,6 +210,8 @@ export class HomeView {
 
     this.mascotBtn = document.getElementById("btn-hero-mascot");
     this.profileBar = document.getElementById("profile-bar");
+    this.eggIconEl = document.getElementById("home-egg-icon");
+    this.eggRemainingEl = document.getElementById("home-egg-remaining");
     this.eggDots = document.getElementById("home-egg-dots");
     this.totalStarsEl = document.getElementById("home-total-stars");
     this.creatureCountEl = document.getElementById("home-creature-count");
@@ -150,6 +223,7 @@ export class HomeView {
       this.mascotBtn.classList.remove("hop");
       void this.mascotBtn.offsetWidth;
       this.mascotBtn.classList.add("hop");
+      spawnTapReaction(this.mascotBtn, { muted: this.synth.isMuted() });
     });
 
     document.getElementById("btn-open-collection").addEventListener("click", () => {
@@ -162,11 +236,15 @@ export class HomeView {
     const activeId = this.storage.state.activeProfileId;
     const profile = this.storage.getActiveProfile();
 
-    // ヒーローマスコット（獲得済みルミがいれば最新の仲間、なければプロファイル相棒）
-    const mascotId = profile.creatures.length > 0
-      ? profile.creatures[profile.creatures.length - 1]
-      : (PROFILE_MASCOTS[activeId] || "lumi_bunny");
-    this.mascotBtn.innerHTML = renderCreatureSVG(getCreatureById(mascotId), true);
+    // ヒーローマスコット（お気に入り → 最新獲得ルミ → プロファイル既定）
+    const mascotId = (profile.favoriteCreatureId && profile.creatures.includes(profile.favoriteCreatureId))
+      ? profile.favoriteCreatureId
+      : profile.creatures.length > 0
+        ? profile.creatures[profile.creatures.length - 1]
+        : (PROFILE_MASCOTS[activeId] || "lumi_bunny");
+    const mascotCreature = getCreatureById(mascotId);
+    this.mascotBtn.innerHTML = renderCreatureSVG(mascotCreature, true);
+    this.mascotBtn.setAttribute("aria-label", `${mascotCreature.name}にタッチ`);
 
     // プロファイル切替チップ（アイコン＋短いひらがな）
     this.profileBar.innerHTML = "";
@@ -187,46 +265,87 @@ export class HomeView {
       this.profileBar.appendChild(btn);
     }
 
-    // たまごゲージ＆カウンター
+    // たまごゲージ＆ひび割れ＆残りスター強調
+    const remaining = Math.max(1, EGG_GOAL - (profile.eggProgress % EGG_GOAL));
+    this.eggIconEl.innerHTML = renderEggSVG(profile.eggProgress, EGG_GOAL);
+    this.eggIconEl.classList.toggle("is-almost", remaining === 1);
+    this.eggRemainingEl.textContent = remaining === 1
+      ? "あと ★1こで うまれる！"
+      : `あと ★${remaining}こ！`;
+    this.eggRemainingEl.classList.toggle("is-almost", remaining === 1);
     renderEggDots(this.eggDots, profile.eggProgress);
+
     this.totalStarsEl.textContent = String(profile.stars);
     this.creatureCountEl.textContent = `${profile.creatures.length}/${CREATURES.length}`;
 
-    // 3つの立体ゲームカード描画
+    // 年齢プロファイル別の並び順＆おすすめカード（1枚ワイド＋2列コンパクト）
+    const plan = PROFILE_GAME_PLAN[activeId] || PROFILE_GAME_PLAN.chick;
+    const cardById = new Map(GAME_CARDS_META.map((c) => [c.id, c]));
+    const orderedCards = plan.order.map((id) => cardById.get(id)).filter(Boolean);
+
     this.gameCardsEl.innerHTML = "";
-    for (const card of GAME_CARDS_META) {
+    orderedCards.forEach((card, index) => {
       const skill = profile.games[card.id]?.skill ?? 1.5;
       const litBars = Math.max(1, Math.min(5, Math.ceil((skill / 10) * 5)));
+      const rankText = formatGrowthRank(litBars);
 
       let barsHtml = "";
       for (let i = 0; i < 5; i++) {
-        const h = 6 + i * 2.5;
+        const h = 5 + i * 2.2;
         barsHtml += `<span class="lvl-bar ${i < litBars ? "lit" : ""}" style="height:${h}px"></span>`;
       }
 
+      const isFeatured = index === 0;
+      const isWideTail = index === orderedCards.length - 1 && (orderedCards.length - 1) % 2 === 1;
+
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `game-card ${card.cardClass}`;
-      btn.setAttribute("aria-label", card.ariaLabel);
-      btn.innerHTML = `
-        <div class="card-visual-box">${card.svg}</div>
-        <div class="card-info">
-          <div class="card-title-row">
-            <span class="card-name">${card.name}</span>
+      btn.className = `game-card ${card.cardClass} ${
+        isFeatured ? "is-featured" : isWideTail ? "is-wide-tail" : "is-compact"
+      }`;
+      btn.setAttribute(
+        "aria-label",
+        isFeatured ? `${plan.badge} ${card.ariaLabel}` : card.ariaLabel
+      );
+
+      if (isFeatured || isWideTail) {
+        const badgeHtml = isFeatured
+          ? `<span class="card-recommend-badge">${plan.badge}</span>`
+          : "";
+        btn.innerHTML = `
+          <div class="card-visual-box">${card.svg}</div>
+          <div class="card-info">
+            ${badgeHtml}
+            <div class="card-title-row">
+              <span class="card-name">${card.name}</span>
+            </div>
+            <div class="card-level-row">
+              <span class="card-tag-icons" aria-hidden="true">${card.tagIcons}</span>
+              <div class="card-level-bars" aria-hidden="true">${barsHtml}</div>
+              <span class="card-rank-pill" aria-hidden="true">${rankText}</span>
+            </div>
           </div>
-          <div class="card-title-row">
-            <span class="card-tag-icons" aria-hidden="true">${card.tagIcons}</span>
+          <div class="card-play-btn" aria-hidden="true">
+            <span>▶</span>
+            <span class="card-play-sub">あそぶ</span>
           </div>
-          <div class="card-level-row">
-            <div class="card-level-bars" aria-hidden="true">${barsHtml}</div>
-            <span class="card-lvl-num">Lv.${skill.toFixed(1)}</span>
+        `;
+      } else {
+        btn.innerHTML = `
+          <div class="card-compact-top">
+            <div class="card-visual-box">${card.svg}</div>
+            <div class="card-level-row">
+              <div class="card-level-bars" aria-hidden="true">${barsHtml}</div>
+              <span class="card-rank-pill" aria-hidden="true">${rankText}</span>
+            </div>
           </div>
-        </div>
-        <div class="card-play-btn" aria-hidden="true">
-          <span>▶</span>
-          <span class="card-play-sub">あそぶ</span>
-        </div>
-      `;
+          <span class="card-name">${card.name}</span>
+          <div class="card-compact-bottom" aria-hidden="true">
+            <span class="card-tag-icons">${card.tagIcons}</span>
+            <span class="card-play-pill">▶ あそぶ</span>
+          </div>
+        `;
+      }
 
       btn.addEventListener("click", () => {
         this.synth.unlock();
@@ -235,6 +354,6 @@ export class HomeView {
       });
 
       this.gameCardsEl.appendChild(btn);
-    }
+    });
   }
 }

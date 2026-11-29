@@ -2,7 +2,7 @@
  * LumiHop オフライン対応 Service Worker（Network-First + Cache Fallback）
  * オンライン時は最新デザイン・修正を即反映し、オフライン時はキャッシュから100%起動する。
  */
-const CACHE_NAME = "lumihop-cache-v7";
+const CACHE_NAME = "lumihop-cache-v13";
 
 const PRECACHE_URLS = [
   "./",
@@ -29,9 +29,12 @@ const PRECACHE_URLS = [
   "./js/games/traceRhythm.js",
   "./js/games/readHopLogic.js",
   "./js/games/readHop.js",
+  "./js/games/numBeamLogic.js",
+  "./js/games/numBeam.js",
   "./js/ui/homeView.js",
   "./js/ui/collectionView.js",
-  "./js/ui/parentDashboard.js"
+  "./js/ui/parentDashboard.js",
+  "./js/ui/visualFeedback.js"
 ];
 
 self.addEventListener("install", (event) => {
@@ -63,6 +66,6 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match("./index.html")))
+      .catch(() => caches.match(event.request, { ignoreSearch: true }).then((cached) => cached || caches.match("./index.html")))
   );
 });

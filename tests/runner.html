@@ -14,15 +14,24 @@
   <h1>LumiHop Unit Tests (Zero-Dependency ES Modules)</h1>
   <pre id="out">Running...</pre>
   <script type="module">
-    import { updateDDAState, getStarStepParams, getSpinGateParams, getOrbitCatchParams, computeDomainScores } from "../js/core/dda.js";
-    import { rotateCellCW, transformSequence, generateStarSequence, evaluateStarTap } from "../js/games/starStepLogic.js";
-    import { SHAPES, rotateCellsCW, cellsSignature, isOrientationMatch, evaluateGatePass } from "../js/games/spinGateLogic.js";
-    import { computeTrajectory, createOrder, evaluateBallCatch, evaluateBallPass, HAZARD_TYPE } from "../js/games/orbitCatchLogic.js";
-    import { StorageManager, EGG_GOAL } from "../js/core/storage.js";
-    import { CREATURE_IDS } from "../js/core/creatures.js";
-    import { resamplePolyline, evaluateStrokeTrace, toPoints } from "../js/games/traceLogic.js";
-    import { HIRAGANA_GLYPHS, KANJI_GLYPHS } from "../js/games/glyphData.js";
-    import { READ_STORIES, chunkToReadingText, selectReadDeck, evaluateReadChoice } from "../js/games/readHopLogic.js";
+    import { updateDDAState, getStarStepParams, getSpinGateParams, getOrbitCatchParams, getTraceRhythmParams, getReadHopParams, getNumBeamParams, computeDomainScores, GAME_DDA_WEIGHTS } from "../js/core/dda.js";
+    import { rotateCellCW, transformSequence, generateStarSequence, evaluateStarTap, hasSelfIntersection, getWatchStateAtBeat, computeTwistState, computeAssistState, computeRoundReactionMs, computeClockwiseArrowHead } from "../js/games/starStepLogic.js";
+    import { SHAPES, rotateCellsCW, cellsSignature, isOrientationMatch, evaluateGatePass, computeSpinGateLayout, computeControlButtons, hitTestControlButton, isGateConcealedByCurtain } from "../js/games/spinGateLogic.js";
+    import { computeTrajectory, createLaunchVelocity, sliceTrajectoryFromBall, isBallInCatchZone, createOrder, evaluateBallCatch, evaluateBallPass, HAZARD_TYPE } from "../js/games/orbitCatchLogic.js";
+    import { StorageManager, EGG_GOAL, STORAGE_KEY, CURRENT_SCHEMA_VERSION, GAME_IDS } from "../js/core/storage.js";
+    import { CREATURES, CREATURE_IDS } from "../js/core/creatures.js";
+    import { TRACE_SAMPLE_COUNT, polylineLength, extractStrokeCorners, resamplePolyline, prepareStrokeTemplate, evaluateStrokeTrace, canAutoCompleteTrace, detectEarlyTraceMistake, selectTraceDeck, toPoints } from "../js/games/traceLogic.js";
+    import { HIRAGANA_GLYPHS, KANJI_GLYPHS, STROKE_END_TYPES } from "../js/games/glyphData.js";
+    import { READ_CATEGORIES, GRADE1_KANJI_LIST, READ_STORIES, chunkToReadingText, splitChunkMoras, computeReadSessionStars, selectReadDeck, evaluateReadChoice } from "../js/games/readHopLogic.js";
+    import { NUMBEAM_MODES, getSubitizeDotLayout, generateNumBeamWave, isWaveSolvable, mergeOrbs, evaluateBeamShot, computeNumBeamAssist, computeNumBeamStars } from "../js/games/numBeamLogic.js";
+    import { GameLoop } from "../js/core/gameLoop.js";
+    import { SoundSynth } from "../js/audio/synth.js";
+    import { StarStepGame } from "../js/games/starStep.js";
+    import { SpinGateGame } from "../js/games/spinGate.js";
+    import { OrbitCatchGame } from "../js/games/orbitCatch.js";
+    import { HiraganaBeatGame } from "../js/games/traceRhythm.js";
+    import { ReadHopGame } from "../js/games/readHop.js";
+    import { NumBeamGame } from "../js/games/numBeam.js";
 
     const logs = [];
     let passed = 0;
@@ -42,68 +51,328 @@
       if (!cond) throw new Error(msg || "Assertion failed");
     }
 
-    test("DDA skill rise/fall & 3-miss safety drop", () => {
+    test("DDA skill rise/fall & 3-miss periodic safety drop + weight normalization", () => {
       const s1 = updateDDAState({ skill: 3, streak: 0, missStreak: 0 }, { success: true, reactionMs: 500, targetMs: 1500 });
       assert(s1.skill > 3);
       const m1 = updateDDAState(s1, { success: false });
       const m2 = updateDDAState(m1, { success: false });
       const m3 = updateDDAState(m2, { success: false });
+      const m4 = updateDDAState(m3, { success: false });
       assert(m3.safetyTriggered === true);
+      assert(m4.safetyTriggered === false);
       assert(m3.skill < m2.skill);
+
+      let hira = { skill: 1.5, streak: 0, missStreak: 0, hits: 0, misses: 0, avgReactionMs: 0, bestCombo: 0 };
+      for (let i = 0; i < 12; i++) {
+        hira = updateDDAState(hira, { success: true, reactionMs: 1400, targetMs: 3200, weight: GAME_DDA_WEIGHTS.hiraganaBeat });
+      }
+      assert(hira.skill < 3.5);
     });
 
     test("DDA parameter mapping & domain scores", () => {
       assert(getStarStepParams(9).gridSize === 4);
       assert(getSpinGateParams(1).curtainOpacity === 0);
+      assert(getSpinGateParams(4.5).curtainOpacity >= 0.55);
+      assert(getReadHopParams(1.5).rubyOpacity > getReadHopParams(6.5).rubyOpacity);
       assert(getOrbitCatchParams(9).maxBounces === 2);
       const d = computeDomainScores({ starStep: { skill: 5 }, spinGate: { skill: 5 }, orbitCatch: { skill: 5 } });
       assert(d.spatial === 50 && d.workingMemory === 50);
     });
 
-    test("StarStep rotation & sequence", () => {
-      const seq = generateStarSequence(3, 4);
+    test("StarStep rotation, sequence quality, beat sync, twist & assist", () => {
+      const seq = generateStarSequence(3, 4, Math.random, { preferAsymmetric: true });
       assert(seq.length === 4);
+      assert(hasSelfIntersection(seq) === false);
       const r4 = transformSequence(seq, 3, 4);
       assert(r4[0].r === seq[0].r && r4[0].c === seq[0].c);
       assert(evaluateStarTap({ r: 1, c: 1 }, { r: 1, c: 1 }, 0.05).grade === "perfect");
+      assert(getWatchStateAtBeat(2.0, 3).cueIndex === 1);
+      assert(computeTwistState(1.5).angle === Math.PI / 2);
+      assert(computeAssistState({ isFirstEver: false, idleSec: 2.8 }).showPulseHint === true);
+      assert(computeRoundReactionMs([2400, 700, 700], { targetMs: 1500 }) === 1267);
+      const arrow = computeClockwiseArrowHead(0, 0, 48, Math.PI * 0.45, 16);
+      assert(arrow.tip.x < arrow.left.x || arrow.tip.x < arrow.right.x);
     });
 
-    test("SpinGate polyomino symmetry & pass", () => {
+    test("SpinGate polyomino symmetry, layout clearance, hitboxes & curtain concealment", () => {
       for (const s of SHAPES) {
         assert(cellsSignature(rotateCellsCW(s.cells, 4)) === cellsSignature(s.cells));
       }
       assert(isOrientationMatch("bar2", 0, 2) === true);
       assert(isOrientationMatch("l4", 0, 2) === false);
       assert(evaluateGatePass({ lane: 1, rotation: 2 }, { shapeId: "l4", lane: 1, rotation: 2 }).passed === true);
+      const layout = computeSpinGateLayout(375, 600);
+      const btns = computeControlButtons(375, layout.controlBarY);
+      assert(layout.laneBottom - (layout.pieceY + 44 * 1.18) >= 16);
+      assert(hitTestControlButton(btns[1].x, btns[1].y, btns)?.id === "rotate");
+      assert(hitTestControlButton((btns[0].right + btns[1].left) / 2, layout.controlBarY, btns) === null);
+      assert(isGateConcealedByCurtain({ gateY: 220, curtainOpacity: 0.62, curtainTop: 132, curtainBottom: 300 }) === true);
     });
 
-    test("OrbitCatch wall bounce trajectory & catch", () => {
-      const tr = computeTrajectory(120, 50, 100, 100, { left: 20, right: 220 }, 350);
+    test("OrbitCatch wall bounce trajectory, slice, asymmetric hitbox & catch", () => {
+      const bounds = { left: 20, right: 220 };
+      const tr = computeTrajectory(120, 50, 100, 100, bounds, 350);
       assert(tr.bounces === 1 && Math.round(tr.landingX) === 20);
+      const vel1 = createLaunchVelocity(45, 82, 500, { left: 40, right: 335 }, 220, 1, () => 0.5);
+      assert(computeTrajectory(45, 82, vel1.vx, vel1.vy, { left: 40, right: 335 }, 500).bounces === 1);
+      const sliced = sliceTrajectoryFromBall(tr, 170, 100, 0.5, 110);
+      assert(sliced.points.length >= 2 && sliced.points[0].y === 100);
+      assert(isBallInCatchZone({ ballX: 231, ballY: 500, ballRadius: 22, ballType: "star", catcherX: 180, catcherY: 500, catcherWidth: 80, order: ["star"], orderIndex: 0 }) === true);
+      assert(isBallInCatchZone({ ballX: 231, ballY: 500, ballRadius: 22, ballType: HAZARD_TYPE, catcherX: 180, catcherY: 500, catcherWidth: 80, order: ["star"], orderIndex: 0 }) === false);
       assert(evaluateBallCatch("star", ["star", "gem"], 0).outcome === "hit");
       assert(evaluateBallPass(HAZARD_TYPE, ["star"], 0).outcome === "avoided");
     });
 
-    test("StorageManager persistence & hatching", () => {
+    test("StorageManager persistence, migration, NaN sanitization, hatching & favorite creature", () => {
       const map = new Map();
       const mgr = new StorageManager({ getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, v) });
       const res = mgr.recordSessionComplete("starStep", EGG_GOAL, 100, CREATURE_IDS, () => 0);
-      assert(res.hatchedCreatureId === CREATURE_IDS[0]);
+      assert(res.hatchedCreatureId === CREATURE_IDS[0] && res.isNewCreature === true);
+      mgr.setFavoriteCreature(CREATURE_IDS[0]);
+      assert(mgr.getActiveProfile().favoriteCreatureId === CREATURE_IDS[0]);
+      assert(CREATURES.every((c) => Boolean(c.name && c.desc)));
+
+      const corruptMap = new Map([[STORAGE_KEY, JSON.stringify({
+        profiles: { chick: { stars: "NaN", eggProgress: 9, games: { starStep: { skill: "bad", history: [null] } } } }
+      })]]);
+      const migrated = new StorageManager({ getItem: (k) => corruptMap.get(k) ?? null, setItem: (k, v) => corruptMap.set(k, v) });
+      assert(migrated.state.version === CURRENT_SCHEMA_VERSION);
+      assert(migrated.getActiveProfile().stars === 0 && migrated.getActiveProfile().eggProgress === 4);
+      assert(Number.isFinite(migrated.getActiveProfile().games.starStep.skill));
     });
 
-    test("TraceRhythm forward/reverse & glyph bounds", () => {
+    test("TraceRhythm forward/reverse, endTypes, harmless tap, hiragana & kanji glyphs, corners & deck variety", () => {
       const tpl = toPoints([[0.2, 0.3], [0.8, 0.3]]);
-      const fwd = resamplePolyline(tpl, 16);
-      assert(evaluateStrokeTrace(tpl, fwd, { beatPhase: 0.05 }).grade === "perfect");
-      assert(evaluateStrokeTrace(tpl, fwd.slice().reverse()).reason === "reverse");
-      assert(HIRAGANA_GLYPHS.length >= 16 && KANJI_GLYPHS.length >= 20);
+      const { resampled } = prepareStrokeTemplate(tpl, TRACE_SAMPLE_COUNT);
+      assert(evaluateStrokeTrace(tpl, resampled, { resampledTemplate: resampled, beatPhase: 0.05 }).grade === "perfect");
+      assert(evaluateStrokeTrace(tpl, resampled.slice().reverse()).reason === "reverse");
+      assert(evaluateStrokeTrace(tpl, [{ x: 0.7, y: 0.7 }]).harmless === true);
+      assert(detectEarlyTraceMistake(resampled, [{ x: 0.78, y: 0.3 }, { x: 0.70, y: 0.3 }], 0.16)?.reason === "reverse");
+      assert(canAutoCompleteTrace(resampled, resampled.slice(0, TRACE_SAMPLE_COUNT - 1), TRACE_SAMPLE_COUNT - 2).canComplete === true);
+      assert(HIRAGANA_GLYPHS.length >= 30 && KANJI_GLYPHS.length >= 36);
+      assert(new Set(HIRAGANA_GLYPHS.map((g) => g.char)).size === HIRAGANA_GLYPHS.length);
+      assert(new Set(KANJI_GLYPHS.map((g) => g.char)).size === KANJI_GLYPHS.length);
+      assert(KANJI_GLYPHS.filter((g) => g.tier === 1).length === 17 && KANJI_GLYPHS.filter((g) => g.tier === 2).length >= 29);
+      assert([...HIRAGANA_GLYPHS, ...KANJI_GLYPHS].every((g) => g.endTypes.length === g.strokes.length && g.endTypes.every((e) => STROKE_END_TYPES.includes(e))));
+      for (const g of [...HIRAGANA_GLYPHS, ...KANJI_GLYPHS]) {
+        for (const s of g.strokes) {
+          const pts = toPoints(s);
+          assert(polylineLength(pts) >= 0.08, `short stroke in ${g.char}`);
+          const { resampled: r } = prepareStrokeTemplate(pts, TRACE_SAMPLE_COUNT, 5);
+          assert(evaluateStrokeTrace(pts, r, { resampledTemplate: r, tolerance: 0.14 }).hit === true, `trace failed for ${g.char}`);
+        }
+      }
+      assert(extractStrokeCorners(toPoints(HIRAGANA_GLYPHS.find((g) => g.char === "お").strokes[1])).length === 0);
+      assert(extractStrokeCorners(toPoints(HIRAGANA_GLYPHS.find((g) => g.char === "え").strokes[1])).length >= 1);
+      // 漢字の主要筆順・折れ/曲線分離チェック
+      const kanjiByChar = new Map(KANJI_GLYPHS.map((g) => [g.char, g]));
+      assert(kanjiByChar.get("左").endTypes[0] === "stop" && kanjiByChar.get("右").endTypes[0] === "sweep");
+      assert(kanjiByChar.get("九").endTypes[0] === "sweep" && kanjiByChar.get("力").endTypes[0] === "hook");
+      assert(extractStrokeCorners(toPoints(kanjiByChar.get("四").strokes[1])).length >= 1);
+      assert(extractStrokeCorners(toPoints(kanjiByChar.get("七").strokes[1])).length === 0);
+      assert(extractStrokeCorners(toPoints(kanjiByChar.get("九").strokes[1])).length === 1);
+      assert(polylineLength(toPoints(kanjiByChar.get("雨").strokes[4])) >= 0.10);
+      const deck = selectTraceDeck(HIRAGANA_GLYPHS, { maxTier: 2, count: 4 });
+      assert(deck.length === 4 && new Set(deck.map((g) => g.char)).size === 4 && deck[0].tier === 1);
+      const kanjiDeckT1 = selectTraceDeck(KANJI_GLYPHS, { maxTier: 1, count: 4 });
+      assert(kanjiDeckT1.length === 4 && kanjiDeckT1.every((g) => g.tier === 1));
+      const kanjiBosses = new Set();
+      for (let i = 0; i < 40; i++) kanjiBosses.add(selectTraceDeck(KANJI_GLYPHS, { maxTier: 2, count: 4 })[3].char);
+      assert(kanjiBosses.size >= 12);
+      assert(getTraceRhythmParams(10).tolerance === 0.145);
+      assert(getTraceRhythmParams(6.5).ghostGuide === true && getTraceRhythmParams(6.5).memoryNoHint === false);
+      assert(getTraceRhythmParams(8.5).memoryNoHint === true);
     });
 
-    test("ReadHop stories, ruby reading, deck & quiz", () => {
-      assert(READ_STORIES.length === 24);
+    test("ReadHop stories (36+), grade-1 kanji/ruby, mora split, category-spread deck & quiz stars", () => {
+      assert(READ_STORIES.length >= 36);
+      const grade1Set = new Set([...GRADE1_KANJI_LIST]);
+      assert(grade1Set.size === 80);
+      for (const tier of [1, 2, 3]) {
+        const tierStories = READ_STORIES.filter((s) => s.tier === tier);
+        assert(tierStories.length >= 12);
+        for (const cat of READ_CATEGORIES) {
+          assert(tierStories.filter((s) => s.category === cat).length >= 3);
+        }
+      }
+      for (const st of READ_STORIES) {
+        assert(st.chunks.length >= 4 && st.chunks.length <= 6);
+        assert(typeof st.prompt === "string" && st.prompt.length >= 10);
+        for (const chunk of st.chunks) {
+          const moras = splitChunkMoras(chunk);
+          assert(moras.length >= 2 && moras.length <= 6);
+          for (const seg of chunk) {
+            if (/[\u4E00-\u9FFF]/.test(seg.base)) {
+              assert(/^[\u4E00-\u9FFF]+$/.test(seg.base));
+              assert(/^[ぁ-ゖー]+$/.test(seg.ruby || ""));
+              for (const ch of seg.base) assert(grade1Set.has(ch));
+            }
+          }
+        }
+      }
       assert(chunkToReadingText([{ base: "山", ruby: "やま" }, { base: "の" }]) === "やまの");
-      assert(selectReadDeck(1, 4).every((s) => s.tier === 1));
+      assert(splitChunkMoras([{ base: "ぴょんと" }]).length === 3);
+      const d1 = selectReadDeck(1, 4);
+      assert(d1.every((s) => s.tier === 1) && new Set(d1.map((s) => s.category)).size === 4 && new Set(d1.map((s) => s.answer.id)).size === 4);
+      const d3 = selectReadDeck(3, 4);
+      assert(d3[0].tier <= 2 && d3.slice(1).every((s) => s.tier === 3) && new Set(d3.map((s) => s.category)).size === 4 && new Set(d3.map((s) => s.answer.id)).size === 4);
       assert(evaluateReadChoice(READ_STORIES[0].answer.id, READ_STORIES[0]).correct === true);
+      assert(computeReadSessionStars(0) === 1 && computeReadSessionStars(2) === 2 && computeReadSessionStars(4) === 3);
+    });
+
+    test("NumBeam subitize layouts, 4-tier solvable waves, merge overflow, step10 cherry break & DDA/Storage", () => {
+      assert(GAME_IDS.includes("numBeam"));
+      assert(GAME_DDA_WEIGHTS.numBeam === 0.65);
+      assert(getNumBeamParams(1.5).tier === 1 && getNumBeamParams(1.5).allowMerge === false);
+      assert(getNumBeamParams(4.5).tier === 3 && getNumBeamParams(4.5).showTenFrame === true);
+      assert(getNumBeamParams(8.0).tier === 4 && getNumBeamParams(8.0).showTenFrame === false);
+
+      const dots7 = getSubitizeDotLayout(7);
+      assert(dots7.length === 7 && dots7.slice(0, 5).every((d) => d.y === dots7[0].y) && dots7[5].y > dots7[0].y);
+
+      const ob1 = generateNumBeamWave(getNumBeamParams(1.5), { isOnboarding: true });
+      assert(ob1.target === 3 && ob1.handOrbs.map((o) => o.value).join(",") === "3,1,2");
+      const ob2 = generateNumBeamWave(getNumBeamParams(4.5), { isOnboarding: true });
+      assert(ob2.base === 7 && ob2.target === 10 && ob2.handOrbs.map((o) => o.value).join(",") === "3,2,4");
+
+      for (const skill of [1.5, 2.0, 3.0, 4.5, 7.5]) {
+        const w = generateNumBeamWave(getNumBeamParams(skill), {}, () => 0.42);
+        assert(isWaveSolvable(w) === true);
+      }
+
+      const merged = mergeOrbs({ id: "a", value: 2 }, { id: "b", value: 3 });
+      assert(merged.merged === true && merged.value === 5);
+      assert(mergeOrbs({ id: "a", value: 12 }, { id: "b", value: 8 }).reason === "overflow");
+
+      const carry = { mode: NUMBEAM_MODES.CARRY_ADD, base: 8, charged: 8, target: 13, answerValue: 5 };
+      const step10 = evaluateBeamShot(carry, 2);
+      assert(step10.outcome === "step10" && step10.madeTen === true && step10.remaining === 3);
+      assert(evaluateBeamShot({ ...carry, charged: step10.nextCharged }, 3).outcome === "clear");
+      assert(evaluateBeamShot(carry, 7).reason === "overshoot");
+
+      assert(computeNumBeamAssist({ isFirstEver: false, idleSec: 0 }).showPulseHint === false);
+      assert(computeNumBeamStars(7, 8) === 3 && computeNumBeamStars(0, 8) === 1);
+    });
+
+    test("GameLoop height clamping removed & stop() halts frame immediately", () => {
+      const wrap = document.createElement("div");
+      wrap.style.width = "540px";
+      wrap.style.height = "315px";
+      wrap.style.position = "fixed";
+      wrap.style.left = "-9999px";
+      const canvas = document.createElement("canvas");
+      wrap.appendChild(canvas);
+      document.body.appendChild(wrap);
+      try {
+        let rendered = 0;
+        let loopRef = null;
+        loopRef = new GameLoop(canvas, {
+          onUpdate: () => loopRef.stop(),
+          onRender: () => { rendered += 1; }
+        });
+        assert(loopRef.height === 315, `expected height 315, got ${loopRef.height}`);
+        loopRef.start();
+        loopRef._frame(performance.now() + 16);
+        assert(rendered === 0, "onRender must not run after stop() inside onUpdate");
+        loopRef.destroy();
+      } finally {
+        wrap.remove();
+      }
+    });
+
+    test("All games lifecycle, pointerId isolation, speech mute & landscape resize", () => {
+      const wrap = document.createElement("div");
+      wrap.style.width = "375px";
+      wrap.style.height = "600px";
+      wrap.style.position = "fixed";
+      wrap.style.left = "-9999px";
+      const canvas = document.createElement("canvas");
+      wrap.appendChild(canvas);
+      document.body.appendChild(wrap);
+
+      const map = new Map();
+      const storage = new StorageManager({ getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, v) });
+      const synth = new SoundSynth(false);
+
+      try {
+        // 1. TraceRhythm pointerId isolation + finish stop
+        const trace = new HiraganaBeatGame(canvas, { storage, synth });
+        trace.start();
+        trace.memoryPhaseTimer = 0;
+        const p0 = trace._padToScreen(trace.resampledCurrent[0]);
+        trace._handlePointerDown({ preventDefault: () => {}, clientX: p0.x, clientY: p0.y, pointerId: 1 });
+        assert(trace.isDrawing && trace.activePointerId === 1);
+        trace._handlePointerDown({ preventDefault: () => {}, clientX: 10, clientY: 590, pointerId: 2 });
+        trace._handlePointerUp({ preventDefault: () => {}, clientX: 10, clientY: 590, pointerId: 2 });
+        assert(trace.isDrawing && trace.activePointerId === 1, "2nd finger must not interrupt active stroke");
+        trace._finishSession();
+        assert(trace.loop.running === false);
+        trace.destroy();
+
+        // 2. SpinGate multi-pointer & destroy reset
+        const spin = new SpinGateGame(canvas, { storage, synth });
+        spin.start();
+        const btns = spin._getControlButtons(375);
+        spin._handlePointerDown({ preventDefault: () => {}, clientX: btns[0].x, clientY: btns[0].y, pointerId: 1 });
+        spin._handlePointerDown({ preventDefault: () => {}, clientX: btns[1].x, clientY: btns[1].y, pointerId: 2 });
+        assert(spin.buttonPointers.size === 2);
+        spin.destroy();
+        assert(spin.destroyed === true && spin.buttonPointers.size === 0 && spin.pressedBtn === null);
+
+        // 3. OrbitCatch done guard & resize trajectory recomputation
+        const orbit = new OrbitCatchGame(canvas, { storage, synth });
+        orbit.start();
+        orbit.orderBannerTimer = 0;
+        orbit._spawnBall();
+        orbit.balls[0].x = 340;
+        wrap.style.width = "300px";
+        wrap.style.height = "315px";
+        orbit.loop.resize();
+        assert(orbit.balls[0].traj.points[orbit.balls[0].traj.points.length - 1].y === orbit.catcherY);
+        orbit.done = true;
+        orbit._handlePointerDown({ preventDefault: () => {}, clientX: 100, clientY: 200, pointerId: 5 });
+        assert(orbit.activePointerId === null);
+        orbit.destroy();
+
+        // 4. StarStep destroy guard & resize lumi sync
+        const star = new StarStepGame(canvas, { storage, synth });
+        star.start();
+        const lx = star.lumi.x;
+        wrap.style.width = "540px";
+        wrap.style.height = "315px";
+        star.loop.resize();
+        assert(star.lumi.x !== lx);
+        star.destroy();
+        assert(star.destroyed === true);
+
+        // 5. ReadHop stepping guard, custom prompt, landscape quiz bubbles & DOM nullification
+        const readHop = new ReadHopGame(canvas, { storage, synth });
+        readHop.start();
+        readHop._enterQuizPhase();
+        assert(readHop.quizPromptEl.textContent === readHop.currentStory.prompt);
+        for (const b of readHop.bubbles) {
+          assert(b.baseY + b.radius <= 315 && b.baseY - b.radius >= 0);
+        }
+        readHop.destroy();
+        assert(readHop.overlayEl === null && readHop.bookCardEl === null && readHop.chunksFlowEl === null);
+
+        // 6. NumBeam landscape fit, pointerId isolation & destroy guard
+        const numBeam = new NumBeamGame(canvas, { storage, synth });
+        numBeam.start();
+        assert(numBeam.orbRadius >= 24 && numBeam.block.y + numBeam.block.h <= numBeam.blockLimitY);
+        for (const o of numBeam.handOrbs) {
+          assert(o.homeY + o.radius <= 315 && o.homeY - o.radius >= numBeam.block.y + numBeam.block.h);
+        }
+        const o0 = numBeam.handOrbs[0];
+        const nbRect = canvas.getBoundingClientRect();
+        numBeam._handlePointerDown({ preventDefault: () => {}, clientX: nbRect.left + o0.x, clientY: nbRect.top + o0.y, pointerId: 9 });
+        numBeam._handlePointerDown({ preventDefault: () => {}, clientX: nbRect.left + 10, clientY: nbRect.top + 10, pointerId: 10 });
+        assert(numBeam.activePointerId === 9);
+        numBeam.destroy();
+        assert(numBeam.destroyed === true && numBeam.activePointerId === null);
+      } finally {
+        wrap.remove();
+      }
     });
 
     const out = document.getElementById("out");

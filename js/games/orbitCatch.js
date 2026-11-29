@@ -1,6 +1,6 @@
 /**
  * Game 3: OrbitCatch（軌道予測 × 順序記憶キャッチ）Canvas エンジン
- * 壁反射軌道・点線ガイド・順序記憶オーブ・スムーズドラッグキャッチャー・オンボーディング完備。
+ * 現在地起点の未来反射軌道・非対称ヒット判定・相対ハイブリッドドラッグ・2段階オンボーディング完備。
  */
 import { GameLoop } from "../core/gameLoop.js";
 import { JuiceFX, drawMiniStar } from "../core/particles.js";
@@ -11,6 +11,8 @@ import {
   getSymbolMeta,
   computeTrajectory,
   createLaunchVelocity,
+  sliceTrajectoryFromBall,
+  isBallInCatchZone,
   createOrder,
   evaluateBallCatch,
   evaluateBallPass
@@ -35,6 +37,7 @@ export class OrbitCatchGame {
     }));
 
     this.ordersCompleted = 0;
+    this.orderStage = 1;
     this.sessionHits = 0;
     this.sessionAttempts = 0;
     this.combo = 0;
@@ -50,9 +53,16 @@ export class OrbitCatchGame {
     this.order = [];
     this.orderIndex = 0;
     this.orderBannerTimer = 0;
+    this.orderBannerDuration = 1.25;
+    this.orderClearTimer = 0;
     this.memoryPeekTimer = 0;
+    this.memoryFadeActive = false;
+    this.missReminderTimer = 0;
+    this.missReminderType = null;
+    this.safetyAssistTimer = 0;
 
     // フィールド＆キャッチャー
+    this._layoutInitialized = false;
     this.wallMargin = 18;
     this.catcherY = 500;
     this.catcherW = 92;
@@ -63,20 +73,34 @@ export class OrbitCatchGame {
     this.wallFlashLeft = 0;
     this.wallFlashRight = 0;
 
-    // アクティブな玉（1〜2個をテンポよく発射）
+    // アクティブな玉（画面上1個に集中）
     this.balls = [];
     this.spawnTimer = 0;
     this.ballsLaunchedInOrder = 0;
     this.isOnboarding = true;
 
+    // マルチタッチ耐性ポインター＆ハイブリッドドラッグ状態
     this.dragging = false;
+    this.activePointerId = null;
+    this.dragMode = null;
+    this.dragStartX = 0;
+    this.dragStartY = 0;
+    this.dragStartTime = 0;
+    this.dragTotalDist = 0;
+    this.lastPointerX = 0;
+    this.lastPointerY = 0;
+
     this._onPointerDown = this._handlePointerDown.bind(this);
     this._onPointerMove = this._handlePointerMove.bind(this);
     this._onPointerUp = this._handlePointerUp.bind(this);
+    this._onPointerCancel = this._handlePointerCancel.bind(this);
 
     this.canvas.addEventListener("pointerdown", this._onPointerDown);
     this.canvas.addEventListener("pointermove", this._onPointerMove);
+    this.canvas.addEventListener("pointerup", this._onPointerUp);
+    this.canvas.addEventListener("pointercancel", this._onPointerCancel);
     window.addEventListener("pointerup", this._onPointerUp);
+    window.addEventListener("pointercancel", this._onPointerCancel);
 
     this.loop = new GameLoop(canvas, {
       onUpdate: (dt, now) => this._update(dt, now),
@@ -86,14 +110,28 @@ export class OrbitCatchGame {
   }
 
   _computeLayout(w, h) {
-    this.catcherY = h - 78;
+    this.catcherY = Math.max(150, h - 78);
     this.catcherW = Math.max(76, Math.round(w * this.params.catcherWidthRatio));
-    if (this.catcherX === 180) {
+    if (!this._layoutInitialized) {
+      this._layoutInitialized = true;
       this.catcherX = w / 2;
       this.catcherTargetX = w / 2;
     } else {
       this.catcherX = this._clampCatcherX(this.catcherX, w);
       this.catcherTargetX = this._clampCatcherX(this.catcherTargetX, w);
+    }
+    if (this.balls && this.balls.length > 0) {
+      const bounds = { left: this.wallMargin + 22, right: w - this.wallMargin - 22 };
+      for (const b of this.balls) {
+        if (b.x <= bounds.left) {
+          b.x = bounds.left;
+          if (b.vx < 0) b.vx = -b.vx;
+        } else if (b.x >= bounds.right) {
+          b.x = bounds.right;
+          if (b.vx > 0) b.vx = -b.vx;
+        }
+        b.traj = computeTrajectory(b.x, b.y, b.vx, b.vy, bounds, this.catcherY);
+      }
     }
   }
 
@@ -103,17 +141,28 @@ export class OrbitCatchGame {
   }
 
   start() {
+    if (this.destroyed) return;
+    this.storage.resetSessionMissStreak?.("orbitCatch");
     this._startOrder(true);
     this.loop.start();
   }
 
   destroy() {
     this.destroyed = true;
+    if (this.activePointerId !== null) {
+      this._releasePointer(this.activePointerId);
+    } else {
+      this.dragging = false;
+      this.dragMode = null;
+    }
     this.timers.forEach((id) => clearTimeout(id));
     this.timers.length = 0;
     this.canvas.removeEventListener("pointerdown", this._onPointerDown);
     this.canvas.removeEventListener("pointermove", this._onPointerMove);
+    this.canvas.removeEventListener("pointerup", this._onPointerUp);
+    this.canvas.removeEventListener("pointercancel", this._onPointerCancel);
     window.removeEventListener("pointerup", this._onPointerUp);
+    window.removeEventListener("pointercancel", this._onPointerCancel);
     this.loop.destroy();
   }
 
@@ -122,15 +171,27 @@ export class OrbitCatchGame {
     this.params = getOrbitCatchParams(profile.games.orbitCatch.skill);
     this._computeLayout(this.loop.width, this.loop.height);
 
-    this.isOnboarding = first;
-    const len = first ? 1 : this.params.orderLength;
+    // 段階設計: Stage1=1個・壁反射体験, Stage2=2個・ハザード＆順番ルール定着(memoryFade OFF), Stage3+=DDA準拠
+    this.orderStage = first ? 1 : this.ordersCompleted + 1;
+    this.isOnboarding = this.orderStage === 1;
+    this.memoryFadeActive = this.orderStage >= 3 && this.params.memoryFade;
+
+    const len = this.orderStage === 1
+      ? 1
+      : (this.orderStage === 2 ? 2 : this.params.orderLength);
+
     this.order = createOrder(len);
     this.orderIndex = 0;
-    this.orderBannerTimer = first ? 1.1 : 1.35;
+    this.orderClearTimer = 0;
+    this.orderBannerDuration = this.orderStage === 1 ? 1.25 : 1.15 + this.order.length * 0.25;
+    this.orderBannerTimer = this.orderBannerDuration;
     this.memoryPeekTimer = 0;
+    this.missReminderTimer = 0;
+    this.missReminderType = null;
+    this.safetyAssistTimer = 0;
     this.balls = [];
     this.ballsLaunchedInOrder = 0;
-    this.spawnTimer = 0.6;
+    this.spawnTimer = 0.28;
     this._emitProgress();
   }
 
@@ -145,37 +206,128 @@ export class OrbitCatchGame {
     }
   }
 
+  _getOrderBarLayout(w = this.loop.width) {
+    const cy = 36;
+    const spacing = 48;
+    const showPeekPill = this.memoryFadeActive;
+    const slotsW = this.order.length * spacing;
+    const pillW = Math.max(92, slotsW + 24 + (showPeekPill ? 46 : 0));
+    const pillX = w / 2 - pillW / 2;
+    const pillY = 12;
+    const pillH = 48;
+    const slotsCenterX = w / 2 - (showPeekPill ? 21 : 0);
+    const startX = slotsCenterX - ((this.order.length - 1) * spacing) / 2;
+    const peekX = pillX + pillW - 26;
+    const peekY = cy;
+    return { pillX, pillY, pillW, pillH, cy, spacing, startX, showPeekPill, peekX, peekY };
+  }
+
+  _isOrderBarHit(x, y) {
+    if (this.orderBannerTimer > 0 || this.orderClearTimer > 0) return false;
+    const layout = this._getOrderBarLayout(this.loop.width);
+    if (this.memoryFadeActive) {
+      return y <= 76 && x >= layout.pillX - 28 && x <= layout.pillX + layout.pillW + 28;
+    }
+    return y <= 66 && x >= layout.pillX && x <= layout.pillX + layout.pillW;
+  }
+
   _handlePointerDown(e) {
+    if (this.destroyed || this.done) return;
     e.preventDefault();
     this.synth.unlock();
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    // 上部オーダーオーブをタップすると記憶を一瞬覗き見できる優しい救済
-    if (y < 68) {
+    // 上部オーダーバー／👁️ヒントピルのタップで記憶を一瞬覗き見
+    if (this._isOrderBarHit(x, y)) {
       this.memoryPeekTimer = 1.4;
       this.synth.playTap();
       return;
     }
 
-    this.dragging = true;
+    // 既に別指でドラッグ中ならジャンプ・乗っ取りを防止
+    if (this.activePointerId !== null) {
+      return;
+    }
+
+    const pointerId = e.pointerId ?? 0;
+    this.activePointerId = pointerId;
     try {
-      this.canvas.setPointerCapture?.(e.pointerId);
+      this.canvas.setPointerCapture?.(pointerId);
     } catch (_) {}
-    this.catcherTargetX = this._clampCatcherX(x);
+
+    const isDirectGrab =
+      Math.abs(x - this.catcherX) <= this.catcherW * 0.65 &&
+      Math.abs(y - this.catcherY) <= 56;
+
+    this.dragging = true;
+    this.dragMode = isDirectGrab ? "direct" : "relative";
+    this.dragStartX = x;
+    this.dragStartY = y;
+    this.lastPointerX = x;
+    this.lastPointerY = y;
+    this.dragStartTime = performance.now();
+    this.dragTotalDist = 0;
+
+    if (isDirectGrab) {
+      this.catcherTargetX = this._clampCatcherX(x);
+    }
   }
 
   _handlePointerMove(e) {
-    if (!this.dragging) return;
+    const pointerId = e.pointerId ?? 0;
+    if (this.destroyed || this.done || !this.dragging || pointerId !== this.activePointerId) return;
     e.preventDefault();
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
-    this.catcherTargetX = this._clampCatcherX(x);
+    const y = e.clientY - rect.top;
+
+    const dx = x - this.lastPointerX;
+    const dy = y - this.lastPointerY;
+    this.dragTotalDist += Math.hypot(dx, dy);
+    this.lastPointerX = x;
+    this.lastPointerY = y;
+
+    if (this.dragMode === "direct") {
+      this.catcherTargetX = this._clampCatcherX(x);
+    } else {
+      // 相対ドラッグ（1.2倍感度で指にパドルが隠れず片手で端まで届く）
+      this.catcherTargetX = this._clampCatcherX(this.catcherTargetX + dx * 1.2);
+    }
   }
 
-  _handlePointerUp() {
+  _handlePointerUp(e) {
+    const pointerId = e?.pointerId ?? 0;
+    if (!this.dragging || pointerId !== this.activePointerId) return;
+
+    const rect = this.canvas.getBoundingClientRect();
+    const x = (typeof e.clientX === "number" ? e.clientX - rect.left : this.lastPointerX);
+    const elapsed = performance.now() - this.dragStartTime;
+
+    // 短時間・微小移動の単発タップ時はタップXへ素早く移動
+    if (this.dragMode === "relative" && this.dragTotalDist < 8 && elapsed < 220) {
+      this.catcherTargetX = this._clampCatcherX(x);
+    }
+
+    this._releasePointer(pointerId);
+  }
+
+  _handlePointerCancel(e) {
+    const pointerId = e?.pointerId ?? 0;
+    if (pointerId !== this.activePointerId) return;
+    this._releasePointer(pointerId);
+  }
+
+  _releasePointer(pointerId) {
     this.dragging = false;
+    this.activePointerId = null;
+    this.dragMode = null;
+    try {
+      if (this.canvas.hasPointerCapture?.(pointerId)) {
+        this.canvas.releasePointerCapture?.(pointerId);
+      }
+    } catch (_) {}
   }
 
   _spawnBall() {
@@ -195,7 +347,6 @@ export class OrbitCatchGame {
       } else if (r < this.params.hazardChance) {
         type = HAZARD_TYPE;
       } else if (r < this.params.hazardChance + 0.2 && this.order.length > 1) {
-        // 順番違いのダミーシンボル
         const others = ORBIT_SYMBOLS.map((s) => s.id).filter((id) => id !== expectedType);
         type = others[Math.floor(Math.random() * others.length)];
       } else {
@@ -223,8 +374,27 @@ export class OrbitCatchGame {
       traj,
       spawnTime: performance.now(),
       rot: 0,
-      guideRatio: this.isOnboarding ? 1.0 : this.params.guideRatio
+      guideRatio: (this.isOnboarding || this.safetyAssistTimer > 0) ? 1.0 : this.params.guideRatio
     });
+  }
+
+  _applyAttemptDDA(ddaRes) {
+    if (!ddaRes) return;
+    this.params = getOrbitCatchParams(ddaRes.skill);
+    this.catcherW = Math.max(76, Math.round(this.loop.width * this.params.catcherWidthRatio));
+    this.catcherX = this._clampCatcherX(this.catcherX);
+    this.catcherTargetX = this._clampCatcherX(this.catcherTargetX);
+    if (ddaRes.safetyTriggered) {
+      this.safetyAssistTimer = 4.5;
+      this.memoryPeekTimer = Math.max(this.memoryPeekTimer, 2.8);
+      this.missReminderTimer = Math.max(this.missReminderTimer, 2.4);
+      if (this.memoryFadeActive && !this.params.memoryFade) {
+        this.memoryFadeActive = false;
+      }
+      for (const b of this.balls) {
+        b.guideRatio = 1.0;
+      }
+    }
   }
 
   _update(dt) {
@@ -239,20 +409,35 @@ export class OrbitCatchGame {
     if (this.memoryPeekTimer > 0) {
       this.memoryPeekTimer = Math.max(0, this.memoryPeekTimer - dt);
     }
+    if (this.missReminderTimer > 0) {
+      this.missReminderTimer = Math.max(0, this.missReminderTimer - dt);
+    }
+    if (this.safetyAssistTimer > 0) {
+      this.safetyAssistTimer = Math.max(0, this.safetyAssistTimer - dt);
+    }
 
     if (this.done) return;
+
+    // オーダー完了後の達成余韻（0.5秒）後に次オーダーへ遷移
+    if (this.orderClearTimer > 0) {
+      this.orderClearTimer = Math.max(0, this.orderClearTimer - dt);
+      if (this.orderClearTimer === 0) {
+        this._startOrder(false);
+      }
+      return;
+    }
 
     if (this.orderBannerTimer > 0) {
       this.orderBannerTimer = Math.max(0, this.orderBannerTimer - dt);
       return;
     }
 
-    // 玉の発射管理（画面上の玉は最大1個＝5歳・7歳が集中して軌道予測しやすい設計）
+    // 玉の発射管理（画面上1個集中・0.28sの軽快なテンポ）
     if (this.balls.length === 0) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
         this._spawnBall();
-        this.spawnTimer = 0.55;
+        this.spawnTimer = 0.28;
       }
     }
 
@@ -264,26 +449,48 @@ export class OrbitCatchGame {
       b.y += b.vy * dt;
       b.rot += dt * 3.2;
 
-      // 左右エネルギー壁の反射
+      // 左右エネルギー壁の完全弾性反射（オーバーシュートも折り返して軌道予測と100%一致させる）
       if (b.x <= bounds.left && b.vx < 0) {
-        b.x = bounds.left;
+        b.x = bounds.left + (bounds.left - b.x);
         b.vx = -b.vx;
         this.wallFlashLeft = 1;
         this.fx.burst(bounds.left, b.y, { count: 7, colors: ["#38bdf8", "#ffffff"], speed: 120, size: 3.5, gravity: 40 });
         this.synth.playBounce();
       } else if (b.x >= bounds.right && b.vx > 0) {
-        b.x = bounds.right;
+        b.x = bounds.right - (b.x - bounds.right);
         b.vx = -b.vx;
         this.wallFlashRight = 1;
         this.fx.burst(bounds.right, b.y, { count: 7, colors: ["#38bdf8", "#ffffff"], speed: 120, size: 3.5, gravity: 40 });
         this.synth.playBounce();
       }
 
-      // キャッチャー衝突判定
-      const inY = b.y + b.radius >= this.catcherY - 14 && b.y - b.radius <= this.catcherY + 18;
-      const inX = Math.abs(b.x - this.catcherX) <= this.catcherW / 2 + b.radius * 0.72;
+      const expectedType = this.order[this.orderIndex];
 
-      if (inY && inX) {
+      // ハザード・順番違い玉がパドル直下（catcherY + 26）を抜けた瞬間に即座に回避成功判定
+      if (b.type !== expectedType && b.y >= this.catcherY + 26) {
+        const passRes = evaluateBallPass(b.type, this.order, this.orderIndex);
+        this.balls.splice(i, 1);
+        if (passRes.outcome === "avoided") {
+          this.fx.floatSymbol(this.catcherX, this.catcherY - 30, "✦", "#34d399", 0.95);
+          this.synth.playTap();
+        }
+        continue;
+      }
+
+      // 非対称キャッチャー衝突判定（正解玉は寛容、ハザード・順番違い玉は厳格）
+      const hitZone = isBallInCatchZone({
+        ballX: b.x,
+        ballY: b.y,
+        ballRadius: b.radius,
+        ballType: b.type,
+        catcherX: this.catcherX,
+        catcherY: this.catcherY,
+        catcherWidth: this.catcherW,
+        order: this.order,
+        orderIndex: this.orderIndex
+      });
+
+      if (hitZone) {
         const res = evaluateBallCatch(b.type, this.order, this.orderIndex);
         const reactionMs = performance.now() - b.spawnTime;
         this.balls.splice(i, 1);
@@ -294,7 +501,7 @@ export class OrbitCatchGame {
           this.combo += 1;
           this.bestCombo = Math.max(this.bestCombo, this.combo);
           this.catcherSquash = 1;
-          this.isOnboarding = false;
+          this.missReminderTimer = 0;
 
           const meta = getSymbolMeta(b.type);
           this.loop.triggerHitStop(0.035);
@@ -307,11 +514,12 @@ export class OrbitCatchGame {
           this.fx.floatSymbol(this.catcherX, this.catcherY - 36, "★", meta.color, 1.25);
           this.synth.playCatch(this.combo);
 
-          this.storage.recordAttempt("orbitCatch", {
+          const ddaRes = this.storage.recordAttempt("orbitCatch", {
             success: true,
             reactionMs,
             targetMs: this.params.targetReactionMs
           });
+          this._applyAttemptDDA(ddaRes);
 
           this.orderIndex += 1;
           if (res.completedOrder) {
@@ -327,50 +535,56 @@ export class OrbitCatchGame {
               }, 550);
               this.timers.push(tid);
             } else {
-              this._startOrder(false);
+              this.orderClearTimer = 0.5;
+              this.fx.floatSymbol(this.catcherX, this.catcherY - 62, "CLEAR! ★", "#fde047", 1.15);
             }
           } else {
             this._emitProgress();
           }
         } else {
-          // 邪魔玉・順番違いをキャッチしてしまった（優しいフィードバック）
+          // 邪魔玉・順番違いをキャッチしてしまった（優しいフィードバック＋リマインドゴースト）
           this.combo = 0;
           this.catcherSquash = -0.6;
           this.fx.shake(5, 0.16);
           this.fx.ring(this.catcherX, this.catcherY, { color: "#fb7185", startR: 12, endR: 66 });
           this.synth.playGentleMiss();
-          this.memoryPeekTimer = 1.6; // 忘れていた可能性があるので優しくオーダーを再表示
+          this.memoryPeekTimer = 1.6;
+          this.missReminderType = this.order[this.orderIndex] || null;
+          this.missReminderTimer = 1.2;
 
-          this.storage.recordAttempt("orbitCatch", {
+          const ddaRes = this.storage.recordAttempt("orbitCatch", {
             success: false,
             reactionMs,
             targetMs: this.params.targetReactionMs
           });
+          this._applyAttemptDDA(ddaRes);
           this._emitProgress();
         }
         continue;
       }
 
-      // 下端を通過
-      if (b.y > this.loop.height + 30) {
+      // 正解玉が下端を通過
+      if (b.y > this.loop.height + 24) {
         const passRes = evaluateBallPass(b.type, this.order, this.orderIndex);
         this.balls.splice(i, 1);
 
         if (passRes.outcome === "avoided") {
-          // 邪魔玉を上手に避けた！
-          this.fx.floatSymbol(this.catcherX, this.catcherY - 30, "✦", "#34d399", 0.9);
+          this.fx.floatSymbol(this.catcherX, this.catcherY - 30, "✦", "#34d399", 0.95);
           this.synth.playTap();
         } else {
-          // 必要な玉を落とした
           this.combo = 0;
           this.sessionAttempts += 1;
           this.fx.shake(3.5, 0.12);
           this.synth.playGentleMiss();
-          this.storage.recordAttempt("orbitCatch", {
+          this.memoryPeekTimer = 1.4;
+          this.missReminderType = this.order[this.orderIndex] || null;
+          this.missReminderTimer = 1.2;
+          const ddaRes = this.storage.recordAttempt("orbitCatch", {
             success: false,
             reactionMs: this.params.targetReactionMs * 1.2,
             targetMs: this.params.targetReactionMs
           });
+          this._applyAttemptDDA(ddaRes);
           this._emitProgress();
         }
       }
@@ -378,6 +592,10 @@ export class OrbitCatchGame {
   }
 
   _finishSession() {
+    this.loop.stop();
+    if (this.activePointerId !== null) {
+      this._releasePointer(this.activePointerId);
+    }
     this.synth.playFanfare();
     const accuracyPct = this.sessionAttempts > 0
       ? Math.round((this.sessionHits / this.sessionAttempts) * 100)
@@ -417,16 +635,19 @@ export class OrbitCatchGame {
     // 左右エネルギー反射壁
     this._renderEnergyWalls(ctx, w, h);
 
-    // 上部おたからオーダーバー
-    this._renderOrderBar(ctx, w);
+    // 下部スライダートラック（控えめな操作帯）
+    this._renderSliderTrack(ctx, w);
 
-    // 玉＆予測点線軌道
+    // 上部おたからオーダーバー（👁️ヒントピル付き）
+    this._renderOrderBar(ctx, w, tSec);
+
+    // 玉＆未来志向予測点線軌道
     for (const b of this.balls) {
-      this._renderTrajectoryGuide(ctx, b);
+      this._renderTrajectoryGuide(ctx, b, tSec);
       this._renderBall(ctx, b, tSec);
 
-      // オンボーディング時は着地点に左右スライド指ガイドを表示
-      if (this.isOnboarding) {
+      // オンボーディング時またはセーフティ救済時は着地点に左右スライド指ガイドを表示
+      if (this.isOnboarding || (this.safetyAssistTimer > 0 && b.type === this.order[this.orderIndex])) {
         this._renderSlideGuide(ctx, b.traj.landingX, this.catcherY, tSec);
       }
     }
@@ -434,7 +655,12 @@ export class OrbitCatchGame {
     // 光のキャッチャー（パドル）
     this._renderCatcher(ctx);
 
-    // ラウンド開始時の大きなオーダーお披露目フラッシュ
+    // ミス時の優しい次シンボルリマインドゴースト
+    if (this.missReminderTimer > 0 && this.missReminderType && !this.done && this.orderClearTimer <= 0 && this.orderBannerTimer <= 0) {
+      this._renderMissReminder(ctx, w, tSec);
+    }
+
+    // ラウンド開始時の番号付きオーダーお披露目＆上部バー格納演出
     if (this.orderBannerTimer > 0) {
       this._renderOrderShowcase(ctx, w, h);
     }
@@ -454,35 +680,57 @@ export class OrbitCatchGame {
     ctx.fillRect(w - this.wallMargin - 2, 68, 6, h - 130);
   }
 
-  _renderOrderBar(ctx, w) {
-    const cy = 36;
-    const spacing = 48;
-    const startX = w / 2 - ((this.order.length - 1) * spacing) / 2;
-    const shouldHide = this.params.memoryFade &&
-      this.orderBannerTimer <= 0 &&
-      this.memoryPeekTimer <= 0 &&
-      !this.isOnboarding;
+  _renderSliderTrack(ctx, w) {
+    const trackY = this.catcherY + 30;
+    const leftX = this.wallMargin + 16;
+    const rightX = w - this.wallMargin - 16;
+    const trackW = Math.max(40, rightX - leftX);
 
     ctx.save();
-    const pillW = Math.max(82, this.order.length * spacing + 28);
-    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-    ctx.strokeStyle = "rgba(125, 211, 252, 0.45)";
+    ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
+    ctx.strokeStyle = "rgba(125, 211, 252, 0.18)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(leftX, trackY - 3, trackW, 6, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // 現在パドル位置に連動する控えめなスライダーノブ
+    ctx.fillStyle = "rgba(125, 211, 252, 0.42)";
+    ctx.beginPath();
+    ctx.roundRect(this.catcherX - 18, trackY - 3, 36, 6, 3);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _renderOrderBar(ctx, w, tSec) {
+    const layout = this._getOrderBarLayout(w);
+    const shouldHide = this.memoryFadeActive &&
+      this.orderBannerTimer <= 0 &&
+      this.orderClearTimer <= 0 &&
+      this.memoryPeekTimer <= 0;
+
+    ctx.save();
+    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+    ctx.strokeStyle = this.orderClearTimer > 0
+      ? "rgba(52, 211, 153, 0.9)"
+      : "rgba(125, 211, 252, 0.5)";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(w / 2 - pillW / 2, 12, pillW, 48, 24);
+    ctx.roundRect(layout.pillX, layout.pillY, layout.pillW, layout.pillH, 24);
     ctx.fill();
     ctx.stroke();
 
     for (let i = 0; i < this.order.length; i++) {
-      const x = startX + i * spacing;
+      const x = layout.startX + i * layout.spacing;
       const done = i < this.orderIndex;
-      const current = i === this.orderIndex;
+      const current = i === this.orderIndex && this.orderClearTimer <= 0;
 
       if (current) {
         ctx.strokeStyle = "#fde047";
         ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(x, cy, 19, 0, Math.PI * 2);
+        ctx.arc(x, layout.cy, 19, 0, Math.PI * 2);
         ctx.stroke();
       }
 
@@ -491,98 +739,272 @@ export class OrbitCatchGame {
         ctx.font = "900 20px system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText("✓", x, cy + 1);
+        ctx.fillText("✓", x, layout.cy + 1);
       } else if (shouldHide) {
-        ctx.fillStyle = "rgba(148, 163, 184, 0.7)";
+        ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
         ctx.font = "900 20px system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText("?", x, cy + 1);
+        ctx.fillText("?", x, layout.cy + 1);
       } else {
-        this._drawSymbolIcon(ctx, this.order[i], x, cy, 13);
+        this._drawSymbolIcon(ctx, this.order[i], x, layout.cy, 13);
       }
     }
+
+    // memoryFade 中の視覚的覗き見ピル（👁️）
+    if (layout.showPeekPill) {
+      const pulse = shouldHide ? (0.5 + 0.5 * Math.sin(tSec * 4.5)) : 0;
+      const isPeeking = this.memoryPeekTimer > 0;
+      const r = 17 + (shouldHide ? pulse * 1.5 : 0);
+
+      ctx.fillStyle = isPeeking
+        ? "rgba(253, 224, 71, 0.25)"
+        : `rgba(56, 189, 248, ${(0.18 + pulse * 0.16).toFixed(2)})`;
+      ctx.strokeStyle = isPeeking
+        ? "#fde047"
+        : `rgba(125, 211, 252, ${(0.55 + pulse * 0.35).toFixed(2)})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(layout.peekX, layout.peekY, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = "16px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("👁️", layout.peekX, layout.peekY + 1);
+    }
+
     ctx.restore();
   }
 
   _renderOrderShowcase(ctx, w, h) {
-    const cy = h * 0.42;
+    const duration = Math.max(0.1, this.orderBannerDuration);
+    const progress = Math.max(0, Math.min(1, 1 - this.orderBannerTimer / duration));
+
+    // 終盤（progress >= 0.72）は上部オーダーバーへ向かって滑らかに格納される視線誘導
+    let centerY = h * 0.42;
+    let scale = 1;
+    let boxAlpha = 1;
+    if (progress > 0.72) {
+      const u = (progress - 0.72) / 0.28;
+      const ease = u * u * (3 - 2 * u);
+      centerY = h * 0.42 + (36 - h * 0.42) * ease;
+      scale = 1 - 0.46 * ease;
+      boxAlpha = 1 - 0.85 * ease;
+    }
+
     const spacing = 74;
-    const startX = w / 2 - ((this.order.length - 1) * spacing) / 2;
+    const startX = -((this.order.length - 1) * spacing) / 2;
+    const boxW = Math.max(138, this.order.length * spacing + 52);
 
     ctx.save();
-    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+    ctx.translate(w / 2, centerY);
+    ctx.scale(scale, scale);
+
+    ctx.globalAlpha = boxAlpha;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.90)";
     ctx.strokeStyle = "#fde047";
     ctx.lineWidth = 3.5;
-    const boxW = Math.max(130, this.order.length * spacing + 46);
     ctx.beginPath();
-    ctx.roundRect(w / 2 - boxW / 2, cy - 48, boxW, 96, 28);
+    ctx.roundRect(-boxW / 2, -54, boxW, 108, 28);
     ctx.fill();
     ctx.stroke();
 
-    for (let i = 0; i < this.order.length; i++) {
+    const n = this.order.length;
+    for (let i = 0; i < n; i++) {
       const x = startX + i * spacing;
-      this._drawSymbolIcon(ctx, this.order[i], x, cy, 24);
-      if (i < this.order.length - 1) {
-        ctx.fillStyle = "#94a3b8";
+      const litStart = 0.04 + (i / n) * 0.48;
+      const localT = Math.max(0, Math.min(1, (progress - litStart) / 0.22));
+      const isLit = progress >= litStart;
+      const popScale = isLit ? (1 + 0.22 * Math.sin(localT * Math.PI)) : 0.88;
+
+      ctx.save();
+      ctx.translate(x, 6);
+      ctx.scale(popScale, popScale);
+      ctx.globalAlpha = isLit ? 1 : 0.4;
+
+      if (isLit) {
+        const meta = getSymbolMeta(this.order[i]);
+        ctx.fillStyle = `${meta.color}28`;
+        ctx.beginPath();
+        ctx.arc(0, 0, 29, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      this._drawSymbolIcon(ctx, this.order[i], 0, 0, 22);
+
+      // 順番バッジ（1, 2, 3）
+      ctx.fillStyle = isLit ? "#fde047" : "#475569";
+      ctx.beginPath();
+      ctx.arc(-18, -24, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isLit ? "#0f172a" : "#e2e8f0";
+      ctx.font = "900 13px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(i + 1), -18, -23.5);
+      ctx.restore();
+
+      if (i < n - 1) {
+        ctx.globalAlpha = isLit ? 0.95 : 0.35;
+        ctx.fillStyle = isLit ? "#fde047" : "#94a3b8";
         ctx.font = "900 20px system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText("▶", x + spacing / 2, cy);
+        ctx.fillText("▶", x + spacing / 2, 6);
       }
     }
     ctx.restore();
   }
 
-  _renderTrajectoryGuide(ctx, b) {
-    const pts = b.traj.points;
-    if (pts.length < 2) return;
-
-    // 軌道の全長を計算し、guideRatio 分だけ光る点線を描画
-    let totalLen = 0;
-    const segLens = [];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const d = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-      segLens.push(d);
-      totalLen += d;
-    }
-
-    const drawLen = totalLen * b.guideRatio;
-    let remaining = drawLen;
+  _renderMissReminder(ctx, w, tSec) {
+    const alpha = Math.min(1, this.missReminderTimer / 0.25);
+    const bob = Math.sin(tSec * 7) * 3;
+    const rx = Math.max(78, Math.min(w - 78, this.catcherX));
+    const ry = this.catcherY - 64 + bob;
+    const meta = getSymbolMeta(this.missReminderType);
 
     ctx.save();
-    ctx.strokeStyle = b.type === HAZARD_TYPE
-      ? "rgba(251, 113, 133, 0.35)"
-      : "rgba(125, 211, 252, 0.48)";
-    ctx.lineWidth = 3;
-    ctx.setLineDash([7, 8]);
+    ctx.globalAlpha = alpha * 0.95;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.strokeStyle = meta.color;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-
-    for (let i = 0; i < segLens.length && remaining > 0; i++) {
-      const seg = segLens[i];
-      if (remaining >= seg) {
-        ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
-        remaining -= seg;
-      } else {
-        const ratio = remaining / seg;
-        const nx = pts[i].x + (pts[i + 1].x - pts[i].x) * ratio;
-        const ny = pts[i].y + (pts[i + 1].y - pts[i].y) * ratio;
-        ctx.lineTo(nx, ny);
-        remaining = 0;
-      }
-    }
+    ctx.roundRect(rx - 66, ry - 20, 132, 40, 20);
+    ctx.fill();
     ctx.stroke();
 
-    // 低スキル・オンボーディング時は着地点に小さな着地ターゲット光を表示
-    if (b.guideRatio >= 0.85 && b.type !== HAZARD_TYPE) {
-      ctx.setLineDash([]);
-      ctx.strokeStyle = "rgba(253, 224, 71, 0.6)";
-      ctx.lineWidth = 2.5;
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "800 13px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("つぎはコレ", rx - 52, ry + 1);
+
+    this._drawSymbolIcon(ctx, this.missReminderType, rx + 40, ry, 11);
+
+    // パドルへの小さな下向き矢印
+    ctx.fillStyle = meta.color;
+    ctx.beginPath();
+    ctx.moveTo(rx - 6, ry + 20);
+    ctx.lineTo(rx + 6, ry + 20);
+    ctx.lineTo(rx, ry + 27);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _renderTrajectoryGuide(ctx, b, tSec = 0) {
+    const sliced = sliceTrajectoryFromBall(b.traj, b.x, b.y, b.guideRatio, 110);
+    const pts = sliced.points;
+    if (pts.length < 2) return;
+
+    const isHazard = b.type === HAZARD_TYPE;
+    const meta = isHazard ? null : getSymbolMeta(b.type);
+
+    const tracePath = () => {
       ctx.beginPath();
-      ctx.arc(b.traj.landingX, this.catcherY, 18, 0, Math.PI * 2);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+    };
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    if (isHazard) {
+      // ハザード：赤警告色の短い破線が進行方向へ流れる
+      ctx.setLineDash([5, 7]);
+      ctx.lineDashOffset = -(tSec * 58);
+
+      ctx.strokeStyle = "rgba(251, 113, 133, 0.34)";
+      ctx.lineWidth = 7;
+      tracePath();
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(254, 205, 211, 0.85)";
+      ctx.lineWidth = 2.4;
+      tracePath();
+      ctx.stroke();
+    } else {
+      // ターゲット：シンボル発光色＋白芯の2層グロー点線が進行方向へ流れる
+      ctx.setLineDash([9, 8]);
+      ctx.lineDashOffset = -(tSec * 52);
+
+      ctx.globalAlpha = 0.42;
+      ctx.strokeStyle = meta.glow;
+      ctx.lineWidth = 8;
+      tracePath();
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.88;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2.4;
+      tracePath();
       ctx.stroke();
     }
+
+    // 未来の壁反射点に光る菱形パルスノードを表示
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+    const pulse = 1 + 0.2 * Math.sin(tSec * 8);
+    for (const bp of sliced.bouncePoints) {
+      const outerR = 7.5 * pulse;
+      const innerR = 4.2;
+
+      ctx.globalAlpha = 0.42;
+      ctx.fillStyle = isHazard ? "#fb7185" : meta.color;
+      ctx.beginPath();
+      ctx.moveTo(bp.x, bp.y - outerR);
+      ctx.lineTo(bp.x + outerR, bp.y);
+      ctx.lineTo(bp.x, bp.y + outerR);
+      ctx.lineTo(bp.x - outerR, bp.y);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = isHazard ? "#fecdd3" : "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(bp.x, bp.y - innerR);
+      ctx.lineTo(bp.x + innerR, bp.y);
+      ctx.lineTo(bp.x, bp.y + innerR);
+      ctx.lineTo(bp.x - innerR, bp.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 着地ビーコン：skill < 4.5 で連続フェード（オンボーディング時は常時表示）、パドル下 catcherY + 26 に配置
+    const skillFade = this.params.skill < 4.5
+      ? Math.max(0, Math.min(1, (4.5 - this.params.skill) / 3.0))
+      : 0;
+    const beaconAlpha = (this.isOnboarding || this.safetyAssistTimer > 0)
+      ? Math.max(0.85, skillFade)
+      : skillFade;
+
+    if (!isHazard && beaconAlpha > 0.02) {
+      const bx = b.traj.landingX;
+      const by = this.catcherY + 26;
+      const beaconPulse = 1 + 0.14 * Math.sin(tSec * 6);
+
+      ctx.globalAlpha = beaconAlpha * 0.45;
+      ctx.strokeStyle = meta.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(bx, by, 13 * beaconPulse, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = beaconAlpha * 0.9;
+      ctx.fillStyle = meta.color;
+      ctx.beginPath();
+      ctx.moveTo(bx, by - 9);
+      ctx.lineTo(bx + 6, by + 2);
+      ctx.lineTo(bx - 6, by + 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     ctx.restore();
   }
 
@@ -605,7 +1027,6 @@ export class OrbitCatchGame {
       ctx.fill();
     } else {
       const meta = getSymbolMeta(b.type);
-      // 外周オーラ
       ctx.fillStyle = `${meta.color}33`;
       ctx.beginPath();
       ctx.arc(0, 0, b.radius + 7 + Math.sin(tSec * 8) * 2, 0, Math.PI * 2);
@@ -682,8 +1103,9 @@ export class OrbitCatchGame {
     ctx.beginPath();
     ctx.roundRect(-w * 0.36, -h / 2 + 3, w * 0.72, 5, 4);
     ctx.fill();
-    // 低DDA時（5歳向け）はパドル中央に次にキャッチすべきシンボルを小さく補助表示
-    if (!this.params.memoryFade && this.order[this.orderIndex]) {
+
+    // memoryFade 非発動時（Stage 1・2 や低DDA時）はパドル中央に次にキャッチすべきシンボルを小さく補助表示
+    if (!this.memoryFadeActive && this.order[this.orderIndex]) {
       ctx.shadowBlur = 0;
       ctx.globalAlpha = 0.92;
       this._drawSymbolIcon(ctx, this.order[this.orderIndex], 0, 0, 8);
